@@ -16,9 +16,10 @@ export function verschiebung(ref, cur, B) {
     for (let y=B.y0+12;y<B.y0+B.h-12;y+=s) for (let x=B.x0+12;x<B.x0+B.w-12;x+=s) {
       const u=x+sx, v=y+sy; if (u<1||v<1||u>=W-2||v>=ref.h-2||x<st||y<st||x>=W-st||y>=ref.h-st) continue;
       const i=(y*W+x)*4, R=ref.data, g=R[i+1], gx=(R[i+1+4*st]-R[i+1-4*st])/(2*st), gy=(R[i+1+4*W*st]-R[i+1-4*W*st])/(2*st);
-      const k=u|0,l=v|0,p=u-k,q=v-l,j=(l*W+k)*4,C=cur.data, c=(C[j+1]*(1-p)+C[j+5]*p)*(1-q)+(C[j+4*W+1]*(1-p)+C[j+4*W+5]*p)*q; a.push([gx,gy,c-g]);
+      const k=u|0,l=v|0,p=u-k,q=v-l,j=(l*W+k)*4,C=cur.data, c=(C[j+1]*(1-p)+C[j+5]*p)*(1-q)+(C[j+4*W+1]*(1-p)+C[j+4*W+5]*p)*q; a.push([gx,gy,c,g]);
     }
     if (a.length<50) return [0,0];
+    const hv=a.filter(t=>t[3]>45&&t[2]<248).map(t=>t[2]/t[3]).sort((p,q)=>p-q), hf=hv.length>40?hv[hv.length>>1]:1; for (const t of a) t[2]=t[2]/hf-t[3]; // andere Belichtung herausrechnen
     const md=a.map(t=>t[2]).sort((p,q)=>p-q)[a.length>>1], ab=a.map(t=>Math.abs(t[2]-md)).sort((p,q)=>p-q)[a.length>>1]*3+3;
     let A=1e-6,B2=0,C2=1e-6,D=0,E=0; for (const [gx,gy,d0] of a) { const d=d0-md; if(Math.abs(d)>ab) continue; A+=gx*gx;B2+=gx*gy;C2+=gy*gy;D+=gx*d;E+=gy*d; }
     const det=A*C2-B2*B2, dx=-(C2*D-B2*E)/det, dy=-(A*E-B2*D)/det; sx+=dx; sy+=dy; if (Math.hypot(sx,sy)>25) return null; if (Math.hypot(dx,dy)<.01) break;
@@ -29,6 +30,20 @@ export function versetze(b, [sx, sy]) { // Ergebnis(x) = b(x - s)
   const o=new Uint8ClampedArray(b.data.length), W=b.w, H=b.h, ix=Math.floor(-sx), iy=Math.floor(-sy), a=-sx-ix, c=-sy-iy, w0=(1-a)*(1-c),w1=a*(1-c),w2=(1-a)*c,w3=a*c, kl=(v,m)=>v<0?0:v>m?m:v;
   for (let y=0;y<H;y++) { const y0=kl(y+iy,H-1)*W,y1=kl(y+iy+1,H-1)*W; for (let x=0;x<W;x++) { const x0=kl(x+ix,W-1),x1=kl(x+ix+1,W-1),p=(y0+x0)*4,q=(y0+x1)*4,r=(y1+x0)*4,s=(y1+x1)*4,i=(y*W+x)*4; for(let k=0;k<3;k++)o[i+k]=b.data[p+k]*w0+b.data[q+k]*w1+b.data[r+k]*w2+b.data[s+k]*w3+.5; o[i+3]=255; } }
   return { w:W, h:H, data:o };
+}
+const mitteln = (g, r) => g.map((_, i) => { let t = 0, n = 0; for (let j = Math.max(0, i - r); j <= Math.min(g.length - 1, i + r); j++) { t += g[j]; n++; } return t / n; });
+/** Lichtflackern ausgleichen: cur zeilen- und spaltenweise an die Helligkeit von ref anpassen (nur Bereich B). Verändert cur. */
+export function angleichen(ref, cur, B) {
+  const { x0, y0, w, h } = B, W = ref.w, R = ref.data, C = cur.data, s = 8;
+  for (const quer of [false, true]) {
+    const n = Math.ceil((quer ? w : h) / s), m = quer ? h : w; let g = [];
+    for (let a = 0; a < n; a++) { const l = []; for (let q = a & 1; q < m; q += 5) { const o = Math.min((quer ? w : h) - 1, a * s + (q * 3) % s), i = quer ? ((y0 + q) * W + x0 + o) * 4 : ((y0 + o) * W + x0 + q) * 4, r = R[i] + 2 * R[i + 1] + R[i + 2], c = C[i] + 2 * C[i + 1] + C[i + 2]; if (r > 110 && r < 980 && c < 1000) l.push(c / r); } l.sort((p, q) => p - q); g.push(l.length > 12 ? l[l.length >> 1] : NaN); }
+    const alle = g.filter(v => v === v).sort((p, q) => p - q), md = alle.length ? alle[alle.length >> 1] : 1; g = mitteln(g.map(v => v === v ? Math.max(md * .8, Math.min(md * 1.25, v)) / md : 1), 2);
+    if (Math.max(...g) - Math.min(...g) < .006) continue;
+    const f = new Float32Array(quer ? w : h); for (let i = 0; i < f.length; i++) { const p = Math.max(0, Math.min(n - 1, (i - s / 2) / s)), k = Math.min(n - 1, p | 0), k1 = Math.min(n - 1, k + 1); f[i] = 1 / (g[k] + (g[k1] - g[k]) * (p - k)); }
+    for (let y = 0; y < h; y++) { let i = ((y + y0) * W + x0) * 4; for (let x = 0; x < w; x++, i += 4) { const v = f[quer ? x : y]; C[i] = C[i] * v + .5; C[i + 1] = C[i + 1] * v + .5; C[i + 2] = C[i + 2] * v + .5; } }
+  }
+  return cur;
 }
 /** Unterschiedskarte 0..1 im Bereich B; Schatten werden abgeschwächt */
 export function karte(ref, cur, B) {

@@ -51,7 +51,7 @@ function setzeWurf(i, w) { const g = S.spiel; if (g.besitzer) { w.g = speicher.g
 function wurf(w, bild) {
   const g = S.spiel, st = stand(); if (st.fertig) return; if (!meinZug(st)) return hinweis(`${st.spieler[st.dran].name} ist dran`);
   if (S.kamAn && w.auto && S.seitLeer > 0 && !st.aufnahme.length) return hinweis('Erst die Pfeile ziehen');
-  const i = g.wuerfe.length; setzeWurf(i, { t: Date.now(), ...w }); if (S.kamAn) probe('wurf', { index: i, wurf: w }); if (S.kamAn && w.auto) S.seitLeer++; if (bild) S.bilder[i] = bild; geaendert(true); if (bild) sende(jpeg(bild));
+  const i = g.wuerfe.length; setzeWurf(i, { t: Date.now(), ...w }); if (S.kamAn) merke('wurf'); if (S.kamAn) probe('wurf', { index: i, wurf: w }); if (S.kamAn && w.auto) S.seitLeer++; if (bild) S.bilder[i] = bild; geaendert(true); if (bild) sende(jpeg(bild));
 }
 function aufnahmeEnde(leer) { const st = stand(); if (st.fertig || !meinZug(st) || (!st.aufnahme.length && !leer)) return; setzeWurf(S.spiel.wuerfe.length, { ende: true, leer: !!leer }); geaendert(true); }
 function zurueck() { const g = S.spiel, l = g.wuerfe.at(-1); if (!l) return; if (g.besitzer) { if (l.g !== speicher.geraet) return hinweis('Der letzte Wurf kam vom Mitspieler'); S.netz.setze({ [`w/${g.id}/${String(g.wuerfe.length - 1).padStart(4, '0')}`]: null }); } g.wuerfe.pop(); if (!l.ende && l.auto) S.seitLeer = Math.max(0, S.seitLeer - 1); if (l.ende || !l.auto) S.seitLeer = 0; geaendert(); }
@@ -60,13 +60,15 @@ async function spielEnde() { const g = S.spiel; if (g && g.wuerfe.some(w => !w.e
 // ---------- Kamera
 function kamera() { return S.kamera ||= new Kamera(ereignis); }
 function ereignis(e) {
-  if (e.typ === 'takt') { const p = $('#kampunkt'); if (p) p.className = 'punkt ' + (S.kamera.info ? 'gut' : 'weg'); return; }
+  if (e.typ === 'takt') { const p = $('#kampunkt'), t = $('#kamtext'), jetzt = Date.now(), k = S.kamera; if (!k.unruhig) S.ruhig = jetzt; const lang = jetzt - (S.ruhig ||= jetzt) > 6000; if (p) p.className = 'punkt ' + (k.info && !lang ? 'gut' : 'weg'); if (t && S.kamAn) t.textContent = !k.info ? 'Kamera' : lang ? 'Unruhig' : k.unruhig ? 'Bewegung' : k.phase === 'abraeumen' || S.seitLeer >= 3 ? 'Pfeile ziehen' : 'Bereit';
+    if (lang && S.kamAn && S.seite === 'spiel' && jetzt - (S.gewarnt || 0) > 30000) { S.gewarnt = jetzt; merke('unruhig'); probe('unruhig'); hinweis('Das Bild ist unruhig. Stell das Handy fester oder mach mehr Licht.', 6000); } return; }
   if (e.typ === 'diagnose') { const { typ, ...m } = e; return diagnose(e.was, m); }
   if (e.typ === 'verloren') diagnose('verloren', { grund: e.grund }); if (e.typ === 'fehler') diagnose('fehler', { text: e.text });
   if (e.typ === 'fehler') return hinweis(e.text, 6000);
   if (e.typ === 'kamera-aus') { S.kamAn = false; return hinweis('Die Kamera wurde beendet', 5000); }
   if (S.seite !== 'spiel' || !S.spiel || !S.kamAn) return;
-  if (['leer', 'kamera-bewegt', 'licht-geaendert', 'verdeckt'].includes(e.typ)) probe(e.typ);
+  if (e.typ === 'unklar') { merke('unklar'); hinweis('Kein Pfeil erkannt. Steckt einer? Dann „Wurf eintragen“.', 5000); }
+  if (['unklar', 'leer', 'kamera-bewegt', 'licht-geaendert', 'verdeckt'].includes(e.typ)) probe(e.typ);
   if (e.typ === 'pfeil') wurf({ f: e.feld.id, x: Math.round(e.x * 10) / 10, y: Math.round(e.y * 10) / 10, auto: true, ...(e.unsicher ? { unsicher: true, alt: e.alternativ.id } : {}) }, e.ausschnitt);
   else if (e.typ === 'leer') { const hatte = S.seitLeer > 0; S.seitLeer = 0; if (hatte && stand().aufnahme.length) aufnahmeEnde(); else { male(); sende(); } }
   else if (e.typ === 'kamera-bewegt') hinweis('Kamera hat sich bewegt – neu ausgerichtet', 4000);
@@ -86,6 +88,13 @@ function probe(typ, mehr = {}, mitBild = true) {
 /** Technische Meldungen an den eigenen Dart-Server, damit sich Fehler auf dem Handy finden lassen */
 let diagnosen = 0; function diagnose(was, mehr = {}) { if (!MIT_SERVER || speicher.optionen.probe === false || ++diagnosen > 60) return; fetch('api/probe', { method: 'POST', body: JSON.stringify({ sitzung: 'geraet' + speicher.geraet, nr: Math.floor(Date.now() / 100) % 90000 + 1, daten: { typ: 'diagnose', was, t: Date.now(), geraet: navigator.userAgent, seite: S.seite, ...mehr } }) }).catch(() => {}); }
 addEventListener('error', e => diagnose('fehler', { text: e.message, ort: `${e.filename}:${e.lineno}` })); addEventListener('unhandledrejection', e => diagnose('fehler', { text: String(e.reason?.stack || e.reason) }));
+/** Die letzten Bilder nur im Arbeitsspeicher des Handys halten, damit man sie auf Wunsch selbst weitergeben kann */
+const proben = []; function merke(typ) { const k = S.kamera; if (!k?.an || !S.spiel) return; const c = document.createElement('canvas'); if (!k.zeichne(c)) return; const w = S.spiel.wuerfe.at(-1)?.f || ''; c.toBlob(b => { if (!b) return; proben.push(new File([b], `dart-${String(++probeNr).padStart(3, '0')}-${typ}${typ === 'wurf' ? '-' + w : ''}.jpg`, { type: 'image/jpeg' })); if (proben.length > 16) proben.shift(); }, 'image/jpeg', .9); }
+async function bilderTeilen() {
+  merke('jetzt'); await new Promise(r => setTimeout(r, 400)); if (!proben.length) return hinweis('Noch keine Bilder da');
+  if (navigator.canShare?.({ files: proben })) { try { await navigator.share({ files: [...proben], title: 'Dart-Testbilder' }); } catch (e) { if (e.name !== 'AbortError') hinweis('Teilen hat nicht geklappt'); } return; }
+  for (const f of proben) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 8000); }
+}
 const probeSpiel = () => probe('spielstand', { modus: S.spiel?.cfg.modus, wuerfe: S.spiel?.wuerfe }, false);
 function autoFrisch() { clearInterval(startUhr); startUhr = null; S.auto = true; S.gleich = 0; S.letzteLage = null; S.fehlsuche = 0; }
 async function kameraStart(demo) { autoFrisch(); try { S.demo = demo; await kamera().start({ demo, hd: speicher.optionen.hd }); S.kamFehler = null; if (!demo) opt({ kamOk: true }); } catch (e) { S.kamFehler = e.message; diagnose('fehler', { text: e.message }); } if (S.seite === 'kamera') male(); }
@@ -139,7 +148,7 @@ const SEITEN = {
   kamera: kameraSeite,
   spiel() {
     if (!S.spiel) return zu('start'); const v = blick(), st = stand(), mein = meinZug(st), i = v.aufnahme.wuerfe.at(-1)?.index, b = S.bilder[i];
-    seite.innerHTML = `<div class="spiel"><div class="spielkopf"><button class="k leise" data-tat="beenden">Beenden</button><button class="k leise" data-tat="regeln" aria-label="Regeln zu ${h(v.titel)}">${h(v.titel)}${v.legs > 1 ? `, Leg ${v.leg}` : ''} <span class="frage" aria-hidden="true">?</span></button><button class="k leise" data-tat="kamerablatt"><span id="kampunkt" class="punkt ${S.kamAn ? 'gut' : ''}"></span>${S.kamAn ? 'Kamera' : 'Ohne Kamera'}</button></div>
+    seite.innerHTML = `<div class="spiel"><div class="spielkopf"><button class="k leise" data-tat="beenden">Beenden</button><button class="k leise" data-tat="regeln" aria-label="Regeln zu ${h(v.titel)}">${h(v.titel)}${v.legs > 1 ? `, Leg ${v.leg}` : ''} <span class="frage" aria-hidden="true">?</span></button><button class="k leise" data-tat="kamerablatt"><span id="kampunkt" class="punkt ${S.kamAn ? 'gut' : ''}"></span><span id="kamtext">${S.kamAn ? 'Kamera' : 'Ohne Kamera'}</span></button></div>
     ${tafel(v)}<div class="ansage" aria-live="polite">${meldung(v)}</div>
     <div class="brettfeld" ${S.kamAn ? '' : 'data-eingabe'}>${brett(treffer(v))}${b ? '<button class="nah" data-tat="korrektur" data-i="' + i + '" aria-label="Kamerabild vom letzten Treffer, zum Korrigieren tippen"></button>' : ''}</div>
     ${wurfleiste(v, mein || !S.spiel.besitzer)}
@@ -244,10 +253,10 @@ const TAT = {
   korweg: () => { const g = S.spiel, i = kor.i; blatt.close(); if (g.besitzer) { if (i !== g.wuerfe.length - 1) return hinweis('Online lässt sich nur der letzte Wurf löschen'); return zurueck(); } if (g.wuerfe[i].auto) S.seitLeer = Math.max(0, S.seitLeer - 1); g.wuerfe.splice(i, 1); S.bilder = {}; geaendert(); },
   abbruch: () => { if (S.spiel && !S.spiel.wuerfe.length && !S.spiel.besitzer) spielEnde(); else S.spiel ? zu('spiel') : zu('start'); },
   kstart: () => { sag(' '); kameraStart(false); }, kdemo: () => { sag(' '); kameraStart(true); }, ohne: async () => { await S.kamera?.stopp(); S.kamAn = false; zu('spiel'); },
-  kanhalten: () => autoAnhalten(),
+  kanhalten: () => autoAnhalten(), kbilder: () => bilderTeilen(),
   kneu: async () => { probe('neu-suchen'); autoAnhalten(false); S.auto = true; S.letzteLage = null; S.punkte = null; S.kamera.info = null; S.kamera.grob = false; const m = await S.kamera.suche(); if (!m.info) hinweis(m.zeitlimit ? 'Die Bilderkennung antwortet nicht' : 'Scheibe nicht gefunden'); kStand(); }, kvier: () => { autoAnhalten(); S.punkte = []; S.kamera.info = null; kStand(); }, kdreh: async b => { autoAnhalten(); await S.kamera.drehen(+b.dataset.n); kStand(); },
-  kpasst: async () => { autoAnhalten(false); probe('start'); await S.kamera.neustart(); S.kamAn = true; S.seitLeer = 0; zu(S.spiel ? 'spiel' : 'start'); },
-  kamerablatt: () => { if (!S.kamAn) return zu('kamera'); blatt.innerHTML = `<div class="kopf"><h1>Kamera</h1><button class="k leise" data-tat="blattzu">Schließen</button></div><div class="bildfeld"><canvas id="kblatt"></canvas></div><p class="matt klein">Erkennung: ${Math.round(S.kamera.ms || 0)} ms je Bild</p><div class="reihe" style="margin-top:12px">${knopf('kleer', 'Scheibe ist jetzt leer')}${knopf('kausrichten', 'Neu ausrichten')}${knopf('ohneblatt', 'Kamera aus', 'leise')}</div>`; blatt.showModal(); S.kamera.zeichne($('#kblatt')); },
+  kpasst: async () => { autoAnhalten(false); merke('start'); probe('start'); await S.kamera.neustart(); S.kamAn = true; S.seitLeer = 0; zu(S.spiel ? 'spiel' : 'start'); },
+  kamerablatt: () => { if (!S.kamAn) return zu('kamera'); blatt.innerHTML = `<div class="kopf"><h1>Kamera</h1><button class="k leise" data-tat="blattzu">Schließen</button></div><div class="bildfeld"><canvas id="kblatt"></canvas></div><p class="matt klein">Erkennung: ${Math.round(S.kamera.ms || 0)} ms je Bild</p><div class="reihe" style="margin-top:12px">${knopf('kleer', 'Scheibe ist jetzt leer')}${knopf('kbilder', 'Testbilder teilen')}${knopf('kausrichten', 'Neu ausrichten')}${knopf('ohneblatt', 'Kamera aus', 'leise')}</div>`; blatt.showModal(); S.kamera.zeichne($('#kblatt')); },
   kleer: async () => { await S.kamera.neustart(); S.seitLeer = 0; blatt.close(); male(); hinweis('Scheibe als leer übernommen'); }, kausrichten: () => { probe('neu-ausrichten'); blatt.close(); S.kamAn = false; autoFrisch(); zu('kamera'); }, ohneblatt: async () => { blatt.close(); await S.kamera.stopp(); S.kamAn = false; male(); },
   dwurf: () => { const st = stand(), z = st.finish?.[0]; S.kamera.demoBefehl('wurf', { ziel: z ? (z === 'Bull' ? 'DB' : z === '25' ? 'SB' : /^\d/.test(z) ? 'S' + z : z) : 'T20', streuung: 17 }); }, dleer: () => S.kamera.demoBefehl('leer'),
   stspieler: b => { S.st.spieler = b.dataset.id; male(); }, stzeit: b => { S.st.zeit = b.dataset.w; male(); },

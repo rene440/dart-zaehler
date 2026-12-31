@@ -36,7 +36,7 @@ export class Kamera {
   }
   _antwort(m) {
     if (m.fehler) { console.error(m.fehler); if (m.typ === 'bild') this.frei = true; }
-    if (m.typ === 'bild') { this.frei = true; if (m.info !== undefined) this.info = m.info; this.phase = m.phase; this.bewegt = m.bewegt > .004; this.ms = m.ms; this.melde({ typ: 'takt' }); for (const e of m.ereignisse || []) { if (e.typ === 'verloren') this.info = null; this.melde(e); } return; }
+    if (m.typ === 'bild') { this.frei = true; if (m.info !== undefined) this.info = m.info; this.phase = m.phase; this.bewegt = m.bewegt > .004; this.unruhig = !!m.unruhig; this.ms = m.ms; this.melde({ typ: 'takt' }); for (const e of m.ereignisse || []) { if (e.typ === 'verloren') this.info = null; this.melde(e); } return; }
     if ('info' in m) this.info = m.info; const ja = this.offen.get(m.id); this.offen.delete(m.id); ja?.(m);
   }
   _frage(o) { return new Promise(ja => { const id = ++this.nr; this.offen.set(id, ja); setTimeout(() => { if (this.offen.delete(id)) ja({ zeitlimit: true }); }, 15000); this.worker.postMessage({ ...o, id }); }); }
