@@ -3,7 +3,7 @@ import { MODI, TURNIERMODI, STANDARD, rechne, vonId, zahlenVerteilen } from './s
 import { mitte, sprich, R, feld } from './scheibe.js';
 import { zumBild, zurScheibe } from './kamera-modell.js';
 import { richte } from './kalibrierung.js';
-import { effekt } from './effekt.js';
+import { effekt, effektVon } from './effekt.js';
 import { Kamera } from './kamera.js';
 import { Netz, praefix, raumCode, MIT_SERVER } from './netz.js';
 import { h, farbe, komma, brett, tafel, wurfleiste, treffer, meldung, ansicht, heatBild, ort } from './ansicht.js';
@@ -26,7 +26,7 @@ function verbinde() { S.netz?.zu(); S.netz = new Netz(speicher.optionen.raum); S
 let sendeUhr; function sende(bild) {
   if (!S.netz || !speicher.optionen.senden) return; const g = speicher.geraet;
   if (bild !== undefined) S.netz.setze({ ['bild/' + g]: bild }); clearTimeout(sendeUhr);
-  sendeUhr = setTimeout(() => { if (S.spiel) S.netz.setze({ ['brett/' + g]: { name: speicher.optionen.brett, t: Date.now(), v: blick() } }); }, 60);
+  sendeUhr = setTimeout(() => { if (S.spiel) S.netz.setze({ ['brett/' + g]: { name: speicher.optionen.brett, t: Date.now(), v: blick(), spiel: S.spiel.id, nr: S.spiel.wuerfe.length, effekt: effektVon(stand()) } }); }, 60);
 }
 const abmelden = () => S.netz?.setze({ ['brett/' + speicher.geraet]: null, ['bild/' + speicher.geraet]: null });
 
