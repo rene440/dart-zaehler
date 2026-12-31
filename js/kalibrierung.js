@@ -99,6 +99,27 @@ const WEITEN = [14,12,10,8,6,5,4,3,3,3];
 export const gueltig = K => !!K && K.guete > .72 && K.kanten > .4 && K.rms < 2.5;
 export function nachjustieren(b, kal, grob = false) { const K = anpassen(b, kal, grob ? WEITEN : [6,4,3,3]); return gueltig(K) ? K : null; }
 
+/** Diese eine Scheibe ausmessen: Wo liegen Ringe und Trenndrähte wirklich? Ergebnis in kal.fein (Abweichungen in mm vom Normmaß) */
+export function vermesse(b, kal) {
+  const F = guete(b, kal).farben; if (!F) return null; const o=[0,0,0];
+  const kante=(x,y,nx,ny)=>{ const a=F[farbklasse(x-nx*3,y-ny*3)], c=F[farbklasse(x+nx*3,y+ny*3)], d=[c[0]-a[0],c[1]-a[1],c[2]-a[2]], l=Math.hypot(...d); if (l<40) return null;
+    const P=[]; for (let t=-6;t<=6;t+=.25) { const [u,v]=zumBild(kal,x+nx*t,y+ny*t); if (!probe(b,u,v,o)) return null; P.push(Math.max(-.3,Math.min(1.3,((o[0]-a[0])*d[0]+(o[1]-a[1])*d[1]+(o[2]-a[2])*d[2])/(l*l)))); }
+    let bs=-9,bt=0; for (let i=12;i<=36;i++) { let s=0; for (let q=3;q<=11;q+=2) s+=P[i+q]-P[i-q]; s=s/5-.004*Math.abs(i-24); if (s>bs) { bs=s; bt=(i-24)*.25; } } return bs>.55&&Math.abs(bt)<2.9?bt:null; };
+  const ringe=[R.tInnen,R.tAussen,R.dInnen,R.dAussen].map(r=>{ const L=[]; for (let i=0;i<160;i++) { const w=(i*2.25+1.1)*Math.PI/180, x=Math.sin(w), y=-Math.cos(w), t=kante(r*x,r*y,x,y); if (t!==null) L.push([t,x,y]); }
+    if (L.length<45) return [0,0,0]; let q=[0,0,0]; for (let n=0;n<8;n++) { const A=[0,0,0].map(()=>[0,0,0]), B=[0,0,0]; for (const [t,x,y] of L) { const f=[1,x,y], e=t-q[0]-q[1]*x-q[2]*y, g=1/Math.max(.3,Math.abs(e)); for (let i=0;i<3;i++) { B[i]+=g*f[i]*t; for (let j=0;j<3;j++) A[i][j]+=g*f[i]*f[j]; } } for (let i=0;i<3;i++) A[i][i]+=i?2:.5; q=loese(A,B)||q; } return q; });
+  const draehte=Array.from({length:20},(_,s)=>{ const w=(s*18-9)*Math.PI/180, x=Math.sin(w), y=-Math.cos(w), L=[]; for (let r=45;r<158;r+=2.5) { if (Math.abs(r-103)<8) continue; const t=kante(r*x,r*y,-y,x); if (t!==null) L.push(t); } if (L.length<14) return 0; L.sort((a,c)=>a-c); return L[L.length>>1]; });
+  // Helle Drähte lassen helle Felder breiter wirken: diesen gleichmäßigen Anteil abziehen; Unglaubwürdiges weglassen
+  const da=draehte.map((v,i)=>Math.abs(v)<1.95?v*(i%2?-1:1):null).filter(v=>v), hell=da.length?da.reduce((s,v)=>s+v,0)/20:0;
+  return { ringe, draehte: draehte.map((v,i)=>v&&Math.abs(v)<1.95?v-hell*(i%2?-1:1):0) };
+}
+/** Gemessene Stelle auf das Normmaß umrechnen, damit Felder und Anzeige zur echten Scheibe passen */
+export function richte(kal, x, y) {
+  const f=kal.fein; if (!f) return [x,y]; const r=Math.hypot(x,y); if (r<R.single) return [x,y]; const sx=x/r, sy=y/r;
+  const ist=[R.single], soll=[R.single,R.tInnen,R.tAussen,R.dInnen,R.dAussen]; for (let i=0;i<4;i++) ist.push(soll[i+1]+f.ringe[i][0]+f.ringe[i][1]*sx+f.ringe[i][2]*sy);
+  let n=r-ist[4]+soll[4]; for (let i=0;i<4;i++) if (r<ist[i+1]) { n=soll[i]+(r-ist[i])/(ist[i+1]-ist[i])*(soll[i+1]-soll[i]); break; }
+  const g=Math.PI/180, w=(Math.atan2(x,-y)/g+369)%360, lage=k=>k*18+f.draehte[(k+20)%20]/r/g*Math.min(1,r/40); let k=Math.floor(w/18); if (w<lage(k)) k--; else if (w>=lage(k+1)) k++;
+  const a=((k+(w-lage(k))/(lage(k+1)-lage(k)))*18-9)*g; return [n*Math.sin(a),-n*Math.cos(a)];
+}
 export const spur = [];
 export function findeScheibe(b) {
   spur.length = 0;

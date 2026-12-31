@@ -25,7 +25,7 @@ export function heatBild(orte) { // eine Farbe, hell = viele Treffer
 /** Aus Einstellungen + Würfen alles, was angezeigt wird. halten = letzte Aufnahme noch zeigen (Pfeile stecken noch) */
 export function ansicht(cfg, wuerfe, halten = false) {
   const st = rechne(cfg, wuerfe), letzte = st.aufnahmen.at(-1), zeigeAlt = letzte && !st.aufnahme.length && (halten || st.fertig), A = zeigeAlt ? letzte : { spieler: st.dran, wuerfe: st.aufnahme, punkte: st.aufnahme.reduce((t, w) => t + w.zaehlt, 0) };
-  return { modus: cfg.modus, titel: cfg.modus === 'x01' ? String(cfg.start) : MODI[cfg.modus].name, legs: cfg.legs || 1, leg: st.leg, dran: st.dran, fertig: st.fertig, sieger: st.sieger, gleichstand: !!st.gleichstand, meldung: st.meldung && { ...st.meldung, feld: undefined }, finish: st.finish || null, zielText: st.zielText || '', zusatz: st.zusatz || null, vorbei: !!st.vorbei, halten: !!zeigeAlt,
+  return { modus: cfg.modus, titel: cfg.modus === 'x01' ? String(cfg.start) : MODI[cfg.modus].name, legs: cfg.legs || 1, leg: st.leg, dran: zeigeAlt && !st.fertig ? letzte.spieler : st.dran, naechster: st.dran, fertig: st.fertig, sieger: st.sieger, gleichstand: !!st.gleichstand, meldung: st.meldung && { ...st.meldung, feld: undefined }, finish: st.finish || null, zielText: st.zielText || '', zusatz: st.zusatz || null, vorbei: !!st.vorbei, halten: !!zeigeAlt,
     spieler: st.spieler.map(s => ({ id: s.id, name: s.name, farbe: s.farbe, legs: s.legs, rest: s.rest, punkte: s.punkte, ziel: s.ziel, marken: s.marken, runde: s.runde, raus: s.raus, leben: s.leben, killer: s.killer, zahl: s.zahl, schnitt: s.schnitt, pfeile: s.pfeile })),
     aufnahme: { spieler: A.spieler, punkte: A.punkte, bust: !!A.bust, wuerfe: A.wuerfe.map(w => ({ f: w.f, name: w.feld.name, index: w.index, x: w.x, y: w.y, unsicher: !!w.unsicher && !w.korrigiert, alt: w.alt, ersatz: !!w.ersatz })) },
     zuletzt: st.aufnahmen.filter(a => a.spieler === (zeigeAlt ? letzte.spieler : st.dran)).slice(-4).map(a => a.punkte) };
@@ -45,7 +45,7 @@ export function meldung(v) {
   const n = i => h(v.spieler[i]?.name ?? '');
   if (v.fertig && v.vorbei) return 'Punkte aufgebraucht, Spiel vorbei';
   if (v.fertig) return (v.zusatz === 'Shanghai!' ? 'Shanghai! ' : '') + (v.gleichstand ? 'Unentschieden' : `${n(v.sieger)} gewinnt`);
-  if (v.halten) return v.meldung?.art === 'bust' ? 'Überworfen – Pfeile ziehen' : v.meldung?.art === 'leg' ? `Leg für ${n(v.meldung.spieler)} – Pfeile ziehen` : `${v.zusatz ? h(v.zusatz) + '. ' : ''}Pfeile ziehen – danach ${n(v.dran)}`;
+  if (v.halten) return v.meldung?.art === 'bust' ? 'Überworfen – Pfeile ziehen' : v.meldung?.art === 'leg' ? `Leg für ${n(v.meldung.spieler)} – Pfeile ziehen` : `${v.zusatz ? h(v.zusatz) + '. ' : ''}Pfeile ziehen – danach ${n(v.naechster ?? v.dran)}`;
   if (v.finish) return `<span class="finish">Finish: ${v.finish.map(x => `<b>${h(x)}</b>`).join(' ')}</span>`;
   return `${v.zusatz && !v.aufnahme.wuerfe.length ? h(v.zusatz) + '. ' : ''}${n(v.dran)} wirft ${h(v.zielText)}`.trim();
 }

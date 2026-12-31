@@ -5,9 +5,10 @@ export const neuId = (n = 8) => Array.from(crypto.getRandomValues(new Uint8Array
 export const FARBEN = ['#e0b84c', '#4aa3df', '#e2725b', '#6cc08b', '#b58ae0', '#e58fb8', '#8fc7c4', '#c9c2b0'];
 export const speicher = {
   get spieler() { return lies('spieler', []); }, set spieler(v) { schreib('spieler', v); },
+  get entfernt() { return lies('entfernt', []); }, set entfernt(v) { schreib('entfernt', v); },
   get wahl() { return lies('wahl', []); }, set wahl(v) { schreib('wahl', v); },
   get cfg() { return lies('cfg', {}); }, set cfg(v) { schreib('cfg', v); },
-  get optionen() { return { ton: true, hd: false, senden: true, raum: 'HEIM', brett: 'Scheibe 1', ...lies('optionen', {}) }; }, set optionen(v) { schreib('optionen', v); },
+  get optionen() { return { ton: true, hd: true, senden: true, raum: 'HEIM', brett: 'Scheibe 1', ...lies('optionen', {}) }; }, set optionen(v) { schreib('optionen', v); },
   get laufend() { return lies('laufend', null); }, set laufend(v) { schreib('laufend', v); },
   get geraet() { let g = lies('geraet', null); if (!g) schreib('geraet', g = neuId()); return g; },
 };

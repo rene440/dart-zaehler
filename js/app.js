@@ -1,7 +1,9 @@
 import { speicher, spiele, neuId, FARBEN, sicherung, einspielen } from './speicher.js';
 import { MODI, TURNIERMODI, STANDARD, rechne, vonId, zahlenVerteilen } from './spiel.js';
-import { mitte, sprich, R } from './scheibe.js';
-import { zumBild } from './kamera-modell.js';
+import { mitte, sprich, R, feld } from './scheibe.js';
+import { zumBild, zurScheibe } from './kamera-modell.js';
+import { richte } from './kalibrierung.js';
+import { effekt } from './effekt.js';
 import { Kamera } from './kamera.js';
 import { Netz, praefix, raumCode, MIT_SERVER } from './netz.js';
 import { h, farbe, komma, brett, tafel, wurfleiste, treffer, meldung, ansicht, heatBild, ort } from './ansicht.js';
@@ -40,7 +42,7 @@ function starte(c, mehr = {}) {
 function geaendert(vorher) {
   const g = S.spiel, st = stand(); speicher.laufend = g; const n = g.wuerfe.filter(w => !w.ende).length; if (st.fertig || g.gesichert) { g.gesichert = true; if (n) spiele.sichern(saeubern(g)).catch(() => hinweis('Spiel konnte nicht gespeichert werden')); }
   if (g.match && st.fertig && st.sieger != null) { const [a, b] = st.spieler; S.netz.setze({ [`erg/${g.turnier}/${g.match}`]: { sieger: st.spieler[st.sieger].id, legsA: a.legs, legsB: b.legs }, [`belegt/${g.turnier}/${g.match}`]: null }); }
-  if (vorher) sprichStand(st); probeSpiel(); sende(); if (S.seite === 'spiel') male();
+  if (vorher) { sprichStand(st); effekt(st); } probeSpiel(); sende(); if (S.seite === 'spiel') male();
 }
 const saeubern = g => ({ id: g.id, start: g.start, ende: Date.now(), cfg: g.cfg, wuerfe: g.wuerfe.map(({ g: _, ...w }) => w) });
 function sprichStand(st) {
@@ -58,7 +60,7 @@ function zurueck() { const g = S.spiel, l = g.wuerfe.at(-1); if (!l) return; if 
 async function spielEnde() { const g = S.spiel; if (g && g.wuerfe.some(w => !w.ende)) try { await spiele.sichern(saeubern(g)); } catch {} if (g?.match && !stand().fertig) S.netz.setze({ [`belegt/${g.turnier}/${g.match}`]: null }); const ziel = g?.match ? 'turnier' : g?.besitzer ? 'online' : 'start'; if (g?.besitzer) S.verlassen = g.id; S.spiel = null; speicher.laufend = null; abmelden(); await S.kamera?.stopp(); S.kamAn = false; zu(ziel); }
 
 // ---------- Kamera
-function kamera() { return S.kamera ||= new Kamera(ereignis); }
+function kamera() { return S.kamera ||= Object.assign(new Kamera(ereignis), { darfSparen: () => S.seite === 'spiel' }); }
 function ereignis(e) {
   if (e.typ === 'takt') { const p = $('#kampunkt'), t = $('#kamtext'), jetzt = Date.now(), k = S.kamera; if (!k.unruhig) S.ruhig = jetzt; const lang = jetzt - (S.ruhig ||= jetzt) > 6000; if (p) p.className = 'punkt ' + (k.info && !lang ? 'gut' : 'weg'); if (t && S.kamAn) t.textContent = !k.info ? 'Kamera' : lang ? 'Unruhig' : k.unruhig ? 'Bewegung' : k.phase === 'abraeumen' || S.seitLeer >= 3 ? 'Pfeile ziehen' : 'Bereit';
     if (lang && S.kamAn && S.seite === 'spiel' && jetzt - (S.gewarnt || 0) > 30000) { S.gewarnt = jetzt; merke('unruhig'); probe('unruhig'); hinweis('Das Bild ist unruhig. Stell das Handy fester oder mach mehr Licht.', 6000); } return; }
@@ -75,7 +77,7 @@ function ereignis(e) {
   else if (e.typ === 'verdeckt') hinweis('Scheibe nicht zu sehen', 4000);
   else if (e.typ === 'verloren') { hinweis((e.grund || 'Bild gedreht') + ' – Scheibe wird neu gesucht', 4000); S.kamAn = false; autoFrisch(); zu('kamera'); }
 }
-function aufLeinwand(b) { const c = document.createElement('canvas'); c.width = c.height = b.g; const g = c.getContext('2d'); g.putImageData(new ImageData(b.d, b.g, b.g), 0, 0); g.lineWidth = Math.max(1.5, b.g / 90); for (const [f, o] of [['#000', 1], ['#fff', 0]]) { g.strokeStyle = f; g.beginPath(); g.arc(b.x + o, b.y + o, b.g / 16, 0, 7); g.stroke(); } return c; }
+function aufLeinwand(b, ohne) { const c = document.createElement('canvas'); c.width = c.height = b.g; const g = c.getContext('2d'); g.putImageData(new ImageData(b.d, b.g, b.g), 0, 0); if (ohne) return c; g.lineWidth = Math.max(1.5, b.g / 90); for (const [f, o] of [['#000', 1], ['#fff', 0]]) { g.strokeStyle = f; g.beginPath(); g.arc(b.x + o, b.y + o, b.g / 16, 0, 7); g.stroke(); } return c; }
 function jpeg(b) { const q = aufLeinwand(b), c = document.createElement('canvas'); c.width = c.height = 220; c.getContext('2d').drawImage(q, 0, 0, 220, 220); return c.toDataURL('image/jpeg', .75); }
 // ---------- Testaufnahme: Kamerabilder und Ergebnis zum Nachprüfen an den eigenen PC (nur wenn der Dart-Server das anbietet)
 let probeMoeglich = false, probeNr = 0; if (MIT_SERVER) fetch('api/info').then(r => r.json()).then(i => { probeMoeglich = !!i.probe; if (S.seite === 'kamera') male(); }).catch(() => {});
@@ -88,6 +90,13 @@ function probe(typ, mehr = {}, mitBild = true) {
 /** Technische Meldungen an den eigenen Dart-Server, damit sich Fehler auf dem Handy finden lassen */
 let diagnosen = 0; function diagnose(was, mehr = {}) { if (!MIT_SERVER || speicher.optionen.probe === false || ++diagnosen > 60) return; fetch('api/probe', { method: 'POST', body: JSON.stringify({ sitzung: 'geraet' + speicher.geraet, nr: Math.floor(Date.now() / 100) % 90000 + 1, daten: { typ: 'diagnose', was, t: Date.now(), geraet: navigator.userAgent, seite: S.seite, ...mehr } }) }).catch(() => {}); }
 addEventListener('error', e => diagnose('fehler', { text: e.message, ort: `${e.filename}:${e.lineno}` })); addEventListener('unhandledrejection', e => diagnose('fehler', { text: String(e.reason?.stack || e.reason) }));
+/** Spieler umbenennen oder aus der Auswahl nehmen; gespielte Spiele bleiben erhalten */
+function spielerListe(aendern) {
+  blatt.innerHTML = `<div class="kopf"><h1>Spieler</h1><button class="k leise" data-tat="blattzu">Fertig</button></div>${speicher.spieler.map(s => aendern === s.id
+    ? `<form class="reihe spzeile" data-form="spname" data-id="${s.id}"><input type="text" name="name" maxlength="20" value="${h(s.name)}" aria-label="Neuer Name für ${h(s.name)}" autocomplete="off" style="flex:1;min-width:0"><button class="k">Speichern</button></form>`
+    : `<div class="spzeile"><i style="background:${farbe(s.farbe)}"></i><b>${h(s.name)}</b><button class="k leise" data-tat="spname" data-id="${s.id}" aria-label="${h(s.name)} umbenennen">Umbenennen</button><button class="k leise" data-tat="spweg" data-id="${s.id}" aria-label="${h(s.name)} entfernen">Entfernen</button></div>`).join('')}`;
+  blatt.querySelector('input[name=name]')?.focus();
+}
 /** Die letzten Bilder nur im Arbeitsspeicher des Handys halten, damit man sie auf Wunsch selbst weitergeben kann */
 const proben = []; function merke(typ) { const k = S.kamera; if (!k?.an || !S.spiel) return; const c = document.createElement('canvas'); if (!k.zeichne(c)) return; const w = S.spiel.wuerfe.at(-1)?.f || ''; c.toBlob(b => { if (!b) return; proben.push(new File([b], `dart-${String(++probeNr).padStart(3, '0')}-${typ}${typ === 'wurf' ? '-' + w : ''}.jpg`, { type: 'image/jpeg' })); if (proben.length > 16) proben.shift(); }, 'image/jpeg', .9); }
 async function bilderTeilen() {
@@ -109,7 +118,7 @@ function autoPruefen(gefunden) {
   if (S.gleich >= 2 && !startUhr) { let n = 4; sag('Scheibe erkannt'); const zeig = () => { const b = $('#kauto'); if (!b) return autoAnhalten(false); b.hidden = false; $('#kzahl').textContent = n; }; zeig(); startUhr = setInterval(() => { if (--n > 0) return zeig(); autoAnhalten(false); if (S.seite === 'kamera' && S.kamera?.info) TAT.kpasst(); }, 1000); }
 }
 function kameraSeite() {
-  const k = S.kamera, an = k?.an; clearTimeout(suchUhr); cancelAnimationFrame(malUhr);
+  const k = S.kamera, an = k?.an; clearTimeout(suchUhr); clearTimeout(malUhr);
   seite.innerHTML = `<div class="kopf"><h1>Kamera ausrichten</h1>${knopf('abbruch', 'Zurück', 'leise')}</div>
   ${an ? `<div class="bildfeld"><canvas id="kb"></canvas></div><div id="kstand" class="stand">Scheibe wird gesucht …</div>
   <div id="kauto" class="stand gut reihe" style="justify-content:space-between;margin-top:10px" hidden><span>Es geht los in <b id="kzahl" style="font-size:26px">4</b></span>${knopf('kanhalten', 'Anhalten')}</div>
@@ -117,7 +126,7 @@ function kameraSeite() {
   <div class="reihe" style="margin-top:8px"><span class="matt klein">20 nicht oben?</span>${knopf('kdreh', 'Links', 'leise', 'data-n="-2" aria-label="Zuordnung nach links drehen"')}${knopf('kdreh', 'Rechts', 'leise', 'data-n="2" aria-label="Zuordnung nach rechts drehen"')}${knopf('ohne', 'Ohne Kamera', 'leise')}</div>` :
     `<div class="stand ${S.kamFehler ? 'schlecht' : ''}">${S.kamFehler ? h(S.kamFehler) : 'Stell das Handy auf dem Stativ schräg zur Scheibe auf, nimm alle Pfeile heraus und starte die Kamera. Den Rest macht die App.'}</div><div class="reihe" style="margin-top:14px">${knopf('kstart', 'Kamera starten', 'haupt')}${knopf('ohne', 'Ohne Kamera zählen')}${knopf('kdemo', 'Vorführung ohne Scheibe', 'leise')}</div>`}
   <details ${an ? '' : 'open'}><summary>So triffst du die beste Position</summary><ul><li>Seitlich neben der Wurflinie, 30 bis 50 Grad schräg zur Scheibe, etwa auf Höhe des Bulls.</li><li>1 bis 2 Meter Abstand. Die Scheibe soll das Bild gut füllen, mit etwas Luft auf der Seite, zu der die Pfeile herausragen.</li><li>Handy quer, fest auf dem Stativ, nicht mehr berühren.</li><li>Helles, gleichmäßiges Licht. Die 20 muss oben sein.</li></ul></details>
-  <label class="wahl"><span>Hohe Auflösung<br><span class="matt klein">Genauer, braucht ein schnelles Handy</span></span><input type="checkbox" data-aend="hd" ${speicher.optionen.hd ? 'checked' : ''} style="width:24px;height:24px"></label>${probeMoeglich ? `<label class="wahl"><span>Testaufnahme<br><span class="matt klein">Speichert Kamerabilder jedes Wurfs auf deinem PC, um die Erkennung zu verbessern</span></span><input type="checkbox" data-aend="probe" ${speicher.optionen.probe !== false ? 'checked' : ''} style="width:24px;height:24px"></label>` : ''}`;
+  <label class="wahl"><span>Hohe Auflösung<br><span class="matt klein">Nur ausschalten, wenn die Erkennung am Handy zu langsam ist</span></span><input type="checkbox" data-aend="hd" ${speicher.optionen.hd ? 'checked' : ''} style="width:24px;height:24px"></label>${probeMoeglich ? `<label class="wahl"><span>Testaufnahme<br><span class="matt klein">Speichert Kamerabilder jedes Wurfs auf deinem PC, um die Erkennung zu verbessern</span></span><input type="checkbox" data-aend="probe" ${speicher.optionen.probe !== false ? 'checked' : ''} style="width:24px;height:24px"></label>` : ''}`;
   if (an) { malKamera(); sucheLauf(); }
 }
 async function sucheLauf() { if (S.seite !== 'kamera' || !S.kamera?.an) return; const hand = S.punkte || S.kamera.grob; if (!hand && (S.auto || !S.kamera.info)) { const m = await S.kamera.suche(); if (S.seite !== 'kamera' || !S.kamera?.an) return; if (!m.gefunden && ++S.fehlsuche % 6 === 5 && S.fehlsuche < 40) probe('nicht-gefunden'); autoPruefen(m.gefunden); } kStand(); suchUhr = setTimeout(sucheLauf, 700); }
@@ -130,7 +139,7 @@ function kStand() {
   e.className = 'stand ' + (tipps.length ? 'warn' : 'gut'); e.innerHTML = `<b>Scheibe erkannt</b>, Blickwinkel ${w}°. ${tipps.length ? h(tipps.join(' ')) : 'Liegen die Linien auf den Drähten und steht „20“ richtig? Dann passt es.'}`;
 }
 function malKamera() {
-  if (S.seite !== 'kamera') return; malUhr = requestAnimationFrame(malKamera); const c = $('#kb'), k = S.kamera; if (!c || !k?.an) return; const g = k.zeichne(c); if (!g) return; const s = c.width / 640;
+  if (S.seite !== 'kamera') return; malUhr = setTimeout(() => requestAnimationFrame(malKamera), 80); const c = $('#kb'), k = S.kamera; if (!c || !k?.an) return; const g = k.zeichne(c); if (!g) return; const s = c.width / 640;
   if (k.info && k.info.kal.w === c.width) { const K = k.info.kal; g.strokeStyle = '#3ff0a8'; g.lineWidth = 1.6 * s; const kr = r => { g.beginPath(); for (let i = 0; i <= 72; i++) { const a = i * Math.PI / 36; g.lineTo(...zumBild(K, r * Math.sin(a), -r * Math.cos(a))); } g.stroke(); };
     [R.dAussen, R.dInnen, R.tAussen, R.tInnen, R.single].forEach(kr); g.lineWidth = s; for (let i = 0; i < 20; i++) { const a = (i * 18 - 9) * Math.PI / 180; g.beginPath(); g.moveTo(...zumBild(K, 16 * Math.sin(a), -16 * Math.cos(a))); g.lineTo(...zumBild(K, 170 * Math.sin(a), -170 * Math.cos(a))); g.stroke(); }
     g.font = `700 ${18 * s}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; for (const [t, x, y] of [['20', 0, -195], ['6', 195, 0], ['3', 0, 195], ['11', -195, 0]]) { const p = zumBild(K, x, y); g.lineWidth = 4 * s; g.strokeStyle = '#000'; g.strokeText(t, ...p); g.fillStyle = '#3ff0a8'; g.fillText(t, ...p); } }
@@ -142,7 +151,7 @@ const SEITEN = {
   start() {
     const an = speicher.wahl.filter(id => speicher.spieler.some(s => s.id === id)), l = speicher.laufend;
     seite.innerHTML = `<div class="kopf"><h1>Dart-Zähler</h1>${knopf('einstellungen', 'Einstellungen', 'leise')}</div>${l && !S.spiel && l.wuerfe?.length ? `<div class="stand warn reihe" style="justify-content:space-between"><span>Es läuft noch ein Spiel.</span><span class="reihe">${knopf('weiterspielen', 'Weiterspielen')}${knopf('verwerfen', 'Beenden', 'leise')}</span></div>` : ''}
-    <h2>Wer spielt?</h2><div class="reihe">${spielerChips('waehle', an)}</div><form class="reihe" data-form="spieler" style="margin-top:10px"><input type="text" name="name" maxlength="20" placeholder="Neuer Name" aria-label="Neuer Spieler" autocomplete="off" style="flex:1;max-width:260px">${'<button class="k">Hinzufügen</button>'}</form>
+    <h2>Wer spielt?</h2><div class="reihe">${spielerChips('waehle', an)}${speicher.spieler.length ? knopf('spielerverw', 'Bearbeiten', 'leise') : ''}</div><form class="reihe" data-form="spieler" style="margin-top:10px"><input type="text" name="name" maxlength="20" placeholder="Neuer Name" aria-label="Neuer Spieler" autocomplete="off" style="flex:1;max-width:260px">${'<button class="k">Hinzufügen</button>'}</form>
     <h2>Was wird gespielt?</h2>${modusWahl()}<div class="los">${knopf('los', !an.length ? 'Erst Spieler wählen' : an.length < (MODI[cfg.modus].min || 1) ? 'Dafür braucht es zwei Spieler' : 'Los geht’s', 'haupt breit', an.length >= (MODI[cfg.modus].min || 1) ? '' : 'disabled')}</div>`;
   },
   kamera: kameraSeite,
@@ -177,7 +186,7 @@ const SEITEN = {
     const n = S.netz, t = n.verbunden && turnierStand(n.daten), o = speicher.optionen;
     if (!n.verbunden) { seite.innerHTML = `<h1>Turnier</h1><div class="stand warn" style="margin-top:14px">Keine Verbindung zum Dart-Server. Starte ihn am PC und öffne die App über die Adresse, die dort steht. Alle Handys müssen im selben WLAN sein.</div>`; return; }
     if (!t) { S.tw ||= [...speicher.wahl]; const an = S.tw = S.tw.filter(id => speicher.spieler.some(s => s.id === id)); cfg.tart ||= 'ko';
-      seite.innerHTML = `<h1>Turnier</h1><p class="matt" style="margin-top:6px">Lege es auf einem Handy an. Jedes weitere Handy filmt eine eigene Scheibe und sucht sich hier das nächste Spiel aus.</p><h2>Teilnehmer (${an.length})</h2><div class="reihe">${spielerChips('twaehle', an)}</div><form class="reihe" data-form="spieler" style="margin-top:10px"><input type="text" name="name" maxlength="20" placeholder="Neuer Name" aria-label="Neuer Teilnehmer" autocomplete="off" style="flex:1;max-width:260px"><button class="k">Hinzufügen</button></form>
+      seite.innerHTML = `<h1>Turnier</h1><p class="matt" style="margin-top:6px">Lege es auf einem Handy an. Jedes weitere Handy filmt eine eigene Scheibe und sucht sich hier das nächste Spiel aus.</p><h2>Teilnehmer (${an.length})</h2><div class="reihe">${spielerChips('twaehle', an)}${speicher.spieler.length ? knopf('spielerverw', 'Bearbeiten', 'leise') : ''}</div><form class="reihe" data-form="spieler" style="margin-top:10px"><input type="text" name="name" maxlength="20" placeholder="Neuer Name" aria-label="Neuer Teilnehmer" autocomplete="off" style="flex:1;max-width:260px"><button class="k">Hinzufügen</button></form>
       <div class="wahl" style="margin-top:14px"><span>System</span>${waehler('tart', [['ko', 'K.-o.'], ['liga', 'Jeder gegen jeden']])}</div>${modusWahl(true)}<div class="los">${knopf('tstart', 'Auslosen und starten', 'haupt breit', an.length > 1 ? '' : 'disabled')}</div>`; return; }
     const belegt = t.spiele.filter(m => m.status === 'offen' && t.belegt[m.id]), am = belegt.flatMap(m => [m.a, m.b]), frei = spielbar(t, am), nm = id => h(t.spieler.find(s => s.id === id)?.name), g = siegerName(t);
     seite.innerHTML = `<div class="kopf"><h1>${h(t.name)}</h1>${knopf('tweg', 'Turnier beenden', 'leise')}</div>${g ? `<div class="stand gut"><b>${g}</b> gewinnt das Turnier.</div>` : `<label class="wahl"><span>Diese Scheibe heißt</span><input type="text" data-aend="brett" maxlength="20" value="${h(o.brett)}" style="width:170px"></label><h2>Als Nächstes an dieser Scheibe</h2>${frei.length ? `<ul class="liste">${frei.slice(0, 8).map(m => `<li><span>${nm(m.a)} gegen ${nm(m.b)}</span>${knopf('tspiel', 'Hier spielen', 'haupt', `data-id="${m.id}"`)}</li>`).join('')}</ul>` : '<p class="matt">Gerade ist keine Paarung frei. Sobald ein Spiel endet, geht es hier weiter.</p>'}`}
@@ -214,11 +223,19 @@ let kor;
 function korrektur(i) {
   const w = i == null ? null : S.spiel.wuerfe[i]; kor = { i, ring: 'S' }; const b = S.bilder[i], f = w && vonId(w.f);
   blatt.innerHTML = `<div class="kopf"><h1>${w ? 'Wurf korrigieren' : 'Wurf eintragen'}</h1><button class="k leise" data-tat="blattzu">Schließen</button></div>
-  ${w ? `<div class="${b ? 'vergleich' : ''}">${b ? '<div id="korbild"></div>' : ''}<div><p>Gezählt: <b>${h(f.name)}</b></p><div class="reihe" style="margin-top:8px">${w.unsicher && !w.korrigiert ? knopf('korok', `${h(f.name)} stimmt`, 'haupt') + (w.alt ? knopf('koralt', `Es war ${h(vonId(w.alt).name)}`) : '') : ''}${knopf('korweg', 'Wurf löschen', 'leise')}</div></div></div>` : ''}
-  <p class="lupe" id="lupe">Auf der Scheibe antippen oder unten wählen</p><div class="brettfeld" style="max-width:360px" data-kor>${brett(w ? [{ x: w.x, y: w.y, farbe: '#ead9b0', nr: '' }] : [])}</div>
+  ${w ? `<div class="reihe"><p>Gezählt: <b>${h(f.name)}</b></p>${w.unsicher && !w.korrigiert ? knopf('korok', `${h(f.name)} stimmt`, 'haupt') + (w.alt ? knopf('koralt', `Es war ${h(vonId(w.alt).name)}`) : '') : ''}${knopf('korweg', 'Wurf löschen', 'leise')}</div>` : ''}
+  <p id="lupe" style="margin-top:10px">${b?.kal ? 'Finger auf das Foto legen und bis zur Pfeilspitze schieben' : 'Finger auf die Scheibe legen und schieben, oder unten wählen'}</p>${b?.kal ? '<div class="korfoto" data-kor="foto"></div>' : `<div class="brettfeld" style="max-width:min(360px,52dvh)" data-kor="brett">${brett(w ? [{ x: w.x, y: w.y, farbe: '#ead9b0', nr: '' }] : [])}</div>`}${knopf('korneu', '', 'haupt')}
   <div class="ringe" style="margin-top:12px">${[['S', 'Einfach'], ['D', 'Doppel'], ['T', 'Triple']].map(([r, t]) => `<button data-tat="korring" data-r="${r}" aria-pressed="${r === 'S'}">${t}</button>`).join('')}</div>
   <div class="ziffern">${Array.from({ length: 20 }, (_, n) => `<button data-tat="korzahl" data-n="${n + 1}">${n + 1}</button>`).join('')}<button data-tat="korzahl" data-n="25">25</button></div>${knopf('kordaneben', 'Daneben', 'breit')}`;
-  if (b) $('#korbild').append(aufLeinwand(b)); if (!blatt.open) blatt.showModal();
+  const nb = blatt.querySelector('[data-tat=korneu]'); nb.id = 'korneu'; nb.hidden = true;
+  if (b?.kal) { const o = $('.korfoto'); o.append(aufLeinwand(b, true)); kreuz(o, b.x / b.g, b.y / b.g); } if (!blatt.open) blatt.showModal();
+}
+function kreuz(o, x, y) { let k = o.querySelector('.kreuz'); if (!k) { k = document.createElement('i'); k.className = 'kreuz'; o.append(k); } k.style.left = x * 100 + '%'; k.style.top = y * 100 + '%'; }
+/** Lupe über dem Finger; nimmt Foto oder gezeichnete Scheibe */
+function glas(quelle, e, x, y) {
+  let g = $('#glas'); if (!g) { g = document.createElement('div'); g.id = 'glas'; const q = quelle.cloneNode(true); if (quelle.tagName === 'CANVAS') q.getContext('2d').drawImage(quelle, 0, 0); q.querySelector?.('.marke')?.remove(); g.append(q); (blatt.open ? blatt : document.body).append(g); }
+  const r = quelle.getBoundingClientRect(), z = 3.2, n = g.firstChild; n.style.width = r.width * z + 'px'; n.style.height = r.height * z + 'px'; n.style.left = 81 - x * r.width * z + 'px'; n.style.top = 81 - y * r.height * z + 'px';
+  const oben = e.clientY - 200; g.style.top = Math.max(4, oben) + 'px'; g.style.left = Math.max(4, Math.min(innerWidth - 172, oben < 4 ? (e.clientX > innerWidth / 2 ? e.clientX - 230 : e.clientX + 62) : e.clientX - 84)) + 'px';
 }
 function korSetze(f, ort) {
   const p = ort || mitte(vonId(f)), i = kor.i; blatt.close(); if (i == null) return wurf({ f, x: p[0], y: p[1], ...(ort ? {} : { genau: false }) });
@@ -228,9 +245,14 @@ let zieh; document.addEventListener('pointerdown', e => {
   const f = e.target.closest('[data-kor],[data-eingabe]'), c = e.target.closest('#kb'); if (c && S.punkte) { const r = c.getBoundingClientRect(), s = Math.min(r.width / c.width, r.height / c.height), x = (e.clientX - r.left - (r.width - c.width * s) / 2) / s, y = (e.clientY - r.top - (r.height - c.height * s) / 2) / s; S.punkte.push([x, y]); if (S.punkte.length === 4) { const p = S.punkte; S.punkte = null; S.kamera.punkte(p).then(m => { S.kamera.grob = !!m.grob; if (!m.info) hinweis('Das hat nicht geklappt, bitte noch einmal'); kStand(); }); } return kStand(); }
   if (!f || e.target.closest('.nah') || S.spiel && stand().fertig && !f.hasAttribute('data-kor')) return; zieh = f; zeigOrt(e); e.preventDefault();
 }); 
-function zeigOrt(e) { const svg = $('svg', zieh), o = ort(svg, e); let m = $('.marke', svg); if (!m) { m = document.createElementNS('http://www.w3.org/2000/svg', 'g'); m.setAttribute('class', 'marke'); m.innerHTML = '<path d="M-226 0H226M0-226V226" stroke="#fff" stroke-width="1"/><circle r="6" fill="none" stroke="#fff" stroke-width="2"/>'; svg.append(m); } m.setAttribute('transform', `translate(${o.x} ${o.y})`); const l = $('#lupe') || $('.ansage'); if (l) l.textContent = o.feld.name; zieh.ort = o; }
-document.addEventListener('pointermove', e => { if (zieh) zeigOrt(e); }); document.addEventListener('pointercancel', () => { zieh = null; });
-document.addEventListener('pointerup', () => { if (!zieh) return; const f = zieh, o = f.ort; zieh = null; if (f.hasAttribute('data-kor')) korSetze(o.feld.id, [o.x, o.y]); else wurf({ f: o.feld.id, x: o.x, y: o.y }); });
+function zeigOrt(e) {
+  const text = o => { const l = $('#lupe') || $('.ansage'); if (l) l.textContent = o.feld.name; zieh.ort = o; };
+  if (zieh.dataset.kor === 'foto') { const c = $('canvas', zieh), r = c.getBoundingClientRect(), b = S.bilder[kor.i], gr = x => Math.max(0, Math.min(1, x)), x = gr((e.clientX - r.left) / r.width), y = gr((e.clientY - r.top) / r.height), [mx, my] = richte(b.kal, ...zurScheibe(b.kal, b.x0 + x * b.g, b.y0 + y * b.g)); kreuz(zieh, x, y); glas(c, e, x, y); return text({ x: Math.round(mx * 10) / 10, y: Math.round(my * 10) / 10, feld: feld(mx, my) }); }
+  const svg = $('svg', zieh), o = ort(svg, e); let m = $('.marke', svg); if (!m) { m = document.createElementNS('http://www.w3.org/2000/svg', 'g'); m.setAttribute('class', 'marke'); m.innerHTML = '<path d="M-226 0H226M0-226V226" stroke="#fff" stroke-width="1"/><circle r="6" fill="none" stroke="#fff" stroke-width="2"/>'; svg.append(m); } m.setAttribute('transform', `translate(${o.x} ${o.y})`); const r = svg.getBoundingClientRect(); glas(svg, e, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); text(o);
+}
+const loslassen = () => { $('#glas')?.remove(); zieh = null; };
+document.addEventListener('pointermove', e => { if (zieh) zeigOrt(e); }); document.addEventListener('pointercancel', loslassen); document.addEventListener('contextmenu', e => { if (e.target.closest('[data-kor],[data-eingabe]')) e.preventDefault(); });
+document.addEventListener('pointerup', () => { if (!zieh) return; const f = zieh, o = f.ort; loslassen(); if (!f.hasAttribute('data-kor')) return wurf({ f: o.feld.id, x: o.x, y: o.y }); kor.ort = o; const k = $('#korneu'); k.textContent = `${o.feld.name} übernehmen`; k.hidden = false; k.scrollIntoView({ block: 'nearest' }); });
 
 // ---------- Bedienung
 const fragen = (text, ja, tat, d = '') => { blatt.innerHTML = `<p style="font-size:18px;margin-bottom:16px">${text}</p><div class="reihe">${knopf(tat, ja, 'haupt', d)}<button class="k" data-tat="blattzu">Abbrechen</button></div>`; if (!blatt.open) blatt.showModal(); };
@@ -246,10 +268,10 @@ const TAT = {
   beenden: () => { if (!S.spiel.wuerfe.length || stand().fertig) return spielEnde(); fragen('Spiel beenden? Die Würfe bis hier bleiben in der Statistik.', 'Beenden', 'beendenja'); }, beendenja: () => { blatt.close(); spielEnde(); },
   regeln: () => { const m = S.spiel.cfg.modus; blatt.innerHTML = `<div class="kopf"><h1>${MODI[m].name}</h1><button class="k leise" data-tat="blattzu">Schließen</button></div>${regelText(m)}`; blatt.showModal(); },
   zurueck, eintragen: () => korrektur(null), korrektur: b => korrektur(+b.dataset.i),
-  weiter: () => { if (S.kamAn && S.seitLeer && !stand().aufnahme.length) { S.seitLeer = 0; male(); sende(); } else { S.seitLeer = 0; aufnahmeEnde(true); } },
+  weiter: () => { if (S.kamAn && S.seitLeer && !stand().aufnahme.length) { S.kamera.neustart(); S.seitLeer = 0; male(); sende(); } else { S.seitLeer = 0; aufnahmeEnde(true); } },
   korring: b => { kor.ring = b.dataset.r; for (const x of blatt.querySelectorAll('.ringe button')) x.setAttribute('aria-pressed', x === b); },
   korzahl: b => { const n = +b.dataset.n; if (n === 25) { if (kor.ring === 'T') return hinweis('Triple Bull gibt es nicht'); return korSetze(kor.ring === 'D' ? 'DB' : 'SB'); } korSetze(kor.ring + n); },
-  kordaneben: () => korSetze('M'), koralt: () => { const w = S.spiel.wuerfe[kor.i], i = kor.i; blatt.close(); const n = { ...w, f: w.alt, korrigiert: true }; delete n.unsicher; setzeWurf(i, n); geaendert(); }, korok: () => { const w = { ...S.spiel.wuerfe[kor.i] }; delete w.unsicher; setzeWurf(kor.i, w); blatt.close(); geaendert(); },
+  korneu: () => kor.ort && korSetze(kor.ort.feld.id, [kor.ort.x, kor.ort.y]), kordaneben: () => korSetze('M'), koralt: () => { const w = S.spiel.wuerfe[kor.i], i = kor.i; blatt.close(); const n = { ...w, f: w.alt, korrigiert: true }; delete n.unsicher; setzeWurf(i, n); geaendert(); }, korok: () => { const w = { ...S.spiel.wuerfe[kor.i] }; delete w.unsicher; setzeWurf(kor.i, w); blatt.close(); geaendert(); },
   korweg: () => { const g = S.spiel, i = kor.i; blatt.close(); if (g.besitzer) { if (i !== g.wuerfe.length - 1) return hinweis('Online lässt sich nur der letzte Wurf löschen'); return zurueck(); } if (g.wuerfe[i].auto) S.seitLeer = Math.max(0, S.seitLeer - 1); g.wuerfe.splice(i, 1); S.bilder = {}; geaendert(); },
   abbruch: () => { if (S.spiel && !S.spiel.wuerfe.length && !S.spiel.besitzer) spielEnde(); else S.spiel ? zu('spiel') : zu('start'); },
   kstart: () => { sag(' '); kameraStart(false); }, kdemo: () => { sag(' '); kameraStart(true); }, ohne: async () => { await S.kamera?.stopp(); S.kamAn = false; zu('spiel'); },
@@ -267,6 +289,11 @@ const TAT = {
     blatt.innerHTML = `<div class="kopf"><h1>Einstellungen</h1><button class="k leise" data-tat="blattzu">Schließen</button></div><label class="wahl"><span>Treffer ansagen</span><input type="checkbox" data-aend="ton" ${o.ton ? 'checked' : ''} style="width:24px;height:24px"></label>${!MIT_SERVER ? '<p class="matt" style="margin:14px 0">Spieler, Spiele und Kamerabilder bleiben auf diesem Gerät. Es wird nichts übertragen.</p>' : `<label class="wahl"><span>Auf Fernseher und Tablet zeigen</span><input type="checkbox" data-aend="senden" ${o.senden ? 'checked' : ''} style="width:24px;height:24px"></label><label class="wahl"><span>Name dieser Scheibe</span><input type="text" data-aend="brett" maxlength="20" value="${h(o.brett)}" style="width:170px"></label>`}${!MIT_SERVER ? '' : info.http ? `<p style="margin:14px 0">Auf dem Fernseher oder Tablet im Browser öffnen:<br><b style="font-size:20px">${h(info.http)}/tv${o.raum !== 'HEIM' ? '?raum=' + h(o.raum) : ''}</b></p>` : '<p class="matt" style="margin:14px 0">Der Dart-Server ist nicht erreichbar, deshalb geht die Übertragung gerade nicht.</p>'}
     <h2>Spieler</h2><ul class="liste">${speicher.spieler.map(s => `<li><span>${h(s.name)}</span>${knopf('spielerweg', 'Entfernen', 'leise', `data-id="${s.id}"`)}</li>`).join('') || '<li class="matt">Noch keine</li>'}</ul>`; if (!blatt.open) blatt.showModal(); },
   spielerweg: b => { speicher.spieler = speicher.spieler.filter(s => s.id !== b.dataset.id); speicher.wahl = speicher.wahl.filter(i => i !== b.dataset.id); b.closest('li').remove(); male(); },
+  spielerverw: () => { spielerListe(); if (!blatt.open) blatt.showModal(); },
+  spname: b => { const s = speicher.spieler.find(x => x.id === b.dataset.id); if (s) spielerListe(s.id); },
+  spweg: b => { const L = speicher.spieler, s = L.find(x => x.id === b.dataset.id); if (!s) return;
+    speicher.entfernt = [...speicher.entfernt.filter(x => x.id !== s.id), s]; speicher.spieler = L.filter(x => x.id !== s.id); speicher.wahl = speicher.wahl.filter(i => i !== s.id); S.tw = (S.tw || []).filter(i => i !== s.id); if (S.oi === s.id) S.oi = null; if (S.st?.spieler === s.id) S.st.spieler = null;
+    male(); if (speicher.spieler.length) spielerListe(); else blatt.close(); hinweis(`${s.name} ist entfernt. Mit demselben Namen kommt auch die Statistik zurück.`, 5000); },
   twaehle: b => { const i = S.tw.indexOf(b.dataset.id); i >= 0 ? S.tw.splice(i, 1) : S.tw.push(b.dataset.id); male(); },
   tstart: () => { const c = spielCfg(S.tw), t = neuesTurnier({ name: `Turnier ${new Date().toLocaleDateString('de-DE')}`, art: cfg.tart, spieler: c.spieler, cfg: { ...c, spieler: undefined } }); t.id = neuId(6); S.netz.setze({ turnier: t }); },
   tweg: () => fragen('Turnier für alle beenden? Der Spielplan wird gelöscht, die Statistik bleibt.', 'Turnier beenden', 'twegja'), twegja: () => { blatt.close(); const id = S.netz.daten.turnier?.id, o = { turnier: null }; for (const k in S.netz.daten) if (k.startsWith(`erg/${id}/`) || k.startsWith(`belegt/${id}/`)) o[k] = null; S.netz.setze(o); },
@@ -280,7 +307,8 @@ function raumWechsel(code) { opt({ raum: code }); verbinde(); if (code !== 'HEIM
 function beitreten() { const s = speicher.spieler.find(s => s.id === S.oi); if (s) S.netz.setze({ ['lobby/' + speicher.geraet]: { id: s.id, name: s.name, farbe: s.farbe } }); }
 document.addEventListener('click', e => { const b = e.target.closest('[data-tat]'); if (b && !b.disabled) TAT[b.dataset.tat]?.(b); });
 document.addEventListener('submit', e => { const f = e.target.dataset.form; if (!f) return; e.preventDefault(); const d = new FormData(e.target);
-  if (f === 'spieler') { const n = String(d.get('name')).trim(); if (!n) return; const L = speicher.spieler; if (L.some(s => s.name.toLowerCase() === n.toLowerCase())) return hinweis('Den Namen gibt es schon'); const s = { id: neuId(), name: n, farbe: FARBEN.find(c => !L.some(x => x.farbe === c)) || FARBEN[L.length % FARBEN.length] }; speicher.spieler = [...L, s]; if (S.seite === 'turnier') S.tw.push(s.id); else speicher.wahl = [...speicher.wahl, s.id]; male(); $('input[name=name]')?.focus(); }
+  if (f === 'spname') { const n = String(d.get('name')).trim(), id = e.target.dataset.id, L = speicher.spieler; if (!n) return; if (L.some(s => s.id !== id && s.name.toLowerCase() === n.toLowerCase())) return hinweis('Den Namen gibt es schon'); speicher.spieler = L.map(s => s.id === id ? { ...s, name: n } : s); male(); spielerListe(); return; }
+  if (f === 'spieler') { const n = String(d.get('name')).trim(); if (!n) return; const frueher = speicher.entfernt.find(s => s.name.toLowerCase() === n.toLowerCase()); const L = speicher.spieler; if (L.some(s => s.name.toLowerCase() === n.toLowerCase())) return hinweis('Den Namen gibt es schon'); if (frueher) speicher.entfernt = speicher.entfernt.filter(x => x !== frueher && x.id !== frueher.id); const s = frueher || { id: neuId(), name: n, farbe: FARBEN.find(c => !L.some(x => x.farbe === c)) || FARBEN[L.length % FARBEN.length] }; speicher.spieler = [...L, s]; if (S.seite === 'turnier') S.tw.push(s.id); else speicher.wahl = [...speicher.wahl, s.id]; male(); $('input[name=name]')?.focus(); }
   if (f === 'raum') { const c = String(d.get('code')).toUpperCase().replace(/[^A-Z0-9]/g, ''); if (c.length !== 5) return hinweis('Der Code hat fünf Zeichen'); raumWechsel(c); } });
 document.addEventListener('change', async e => { const a = e.target.dataset.aend; if (!a) return; if (a === 'brett') { opt({ brett: e.target.value.trim() || 'Scheibe 1' }); sende(); } else if (a === 'import') { try { hinweis(`${await einspielen(await e.target.files[0].text())} Spiele eingelesen`); blatt.close(); male(); } catch (f) { hinweis(f.message, 5000); } } else { opt({ [a]: e.target.checked }); if (a === 'senden' && !e.target.checked) abmelden(); if (a === 'hd' && S.kamera?.an && !S.demo) { await kameraStart(false); } } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.kamera?.an) { S.kamera._wach(); S.kamera.weiter().then(gut => { if (!gut) { diagnose('kamera-neustart'); S.kamAn = false; if (S.seite === 'spiel') zu('kamera'); kameraStart(false); } }); } });

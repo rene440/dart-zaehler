@@ -1,6 +1,7 @@
 // Findet neue Pfeile durch Vergleich mit dem Bild davor und Anpassen eines räumlichen Pfeilmodells.
 import { zurScheibe, zumBild } from './kamera-modell.js';
 import { feld, nachbar } from './scheibe.js';
+import { richte } from './kalibrierung.js';
 
 export function bereich(kal, lage) {
   let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
@@ -46,15 +47,15 @@ export function angleichen(ref, cur, B) {
   return cur;
 }
 /** Unterschiedskarte 0..1 im Bereich B; Schatten werden abgeschwächt */
-export function karte(ref, cur, B) {
+export function karte(ref, cur, B, rad = 1) {
   const {x0,y0,w,h}=B, W=ref.w, R=ref.data, C=cur.data, g=[1,1,1];
   for (let k=0;k<3;k++) { const l=[]; for (let y=0;y<h;y+=7) for (let x=0;x<w;x+=7) { const i=((y+y0)*W+x+x0)*4+k; if (R[i]>30&&R[i]<245&&C[i]<250) l.push(C[i]/R[i]); } if (l.length>50) { l.sort((a,b)=>a-b); g[k]=l[l.length>>1]; } }
   const ab=[]; for (let y=0;y<h;y+=5) for (let x=0;x<w;x+=5) { const i=((y+y0)*W+x+x0)*4+1; ab.push(Math.abs(C[i]-R[i]*g[1])); } ab.sort((a,b)=>a-b);
   const sig=Math.max(1.5,1.48*ab[ab.length>>1]), M=new Float32Array(w*h), D=new Float32Array(w*h), mn=new Float32Array(3), mx=new Float32Array(3);
-  let n=0;
-  for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+  let n=0; const rx0=Math.max(0,14-x0), rx1=Math.min(w,W-14-x0), ry0=Math.max(0,14-y0), ry1=Math.min(h,ref.h-14-y0); // am Bildrand fehlen nach dem Ausgleichen Bildpunkte
+  for (let y=ry0;y<ry1;y++) for (let x=rx0;x<rx1;x++) {
     const i=((y+y0)*W+x+x0)*4; let d=0, dkl=0, q0=9,q1=0;
-    for (let k=0;k<3;k++) { let a=255,b=0; for (let j=-W*4;j<=W*4;j+=W*4) for (let e=-4;e<=4;e+=4) { const v=R[i+j+e+k]; if(v<a)a=v; if(v>b)b=v; }
+    for (let k=0;k<3;k++) { let a=255,b=0; for (let j=-W*4*rad;j<=W*4*rad;j+=W*4) for (let e=-4*rad;e<=4*rad;e+=4) { const v=R[i+j+e+k]; if(v<a)a=v; if(v>b)b=v; }
       const c=C[i+k], u=c>b*g[k]?c-b*g[k]:c<a*g[k]?c-a*g[k]:0; d+=u*u; const q=(c+4)/(R[i+k]*g[k]+4); if(q<q0)q0=q; if(q>q1)q1=q; }
     d=Math.sqrt(d); D[y*w+x]=d; let m=(d-1.6*sig)/26; m=m<0?0:m>1?1:m;
     if (m>0 && q1<.97 && q0>.3 && (q1-q0)<.2*q1) m*=.22; // gleichmäßig dunkler = Schatten
@@ -90,14 +91,13 @@ function einPfeil(K, kal, lage, ref, cur) {
   const {w,h,M,x0,y0}=K, kand=[]; const mm=lage.P(0,0,0)[2], z=Math.max(3,Math.round(5*mm));
   // Kandidaten für die Spitze: auf einem Raster überall dort, wo in der Nähe etwas neu ist
   for (let y=0;y<h;y+=z) for (let x=0;x<w;x+=z) { let m=0,mxx=0,myy=0; for (let j=y;j<Math.min(h,y+z);j++) for (let i=x;i<Math.min(w,x+z);i++) { const v=M[j*w+i]; if(v>m&&!(K.neutral&&K.neutral[j*w+i]&&v<=TAU+1e-3)){m=v;mxx=i;myy=j;} } if (m>.3) { const q=zurScheibe(kal,mxx+x0,myy+y0); if (Math.hypot(q[0],q[1])<228) kand.push(q); } }
-  if (!kand.length) return null; const schritt=Math.max(1,Math.ceil(kand.length/700)), li=[];
+  if (!kand.length) return null; const schritt=Math.max(1,Math.ceil(kand.length/320)), li=[];
   for (let i=0;i<kand.length;i+=schritt) { let b=null; for (const tx of [-.3,-.15,0,.15,.3]) for (const ty of [-.3,-.15,0,.15,.3]) { const p=[kand[i][0],kand[i][1],tx,ty,150,10,26], s=bewerte(K,lage,p,Math.max(3,2.6*mm)); if(!b||s>b.s) b={p,s}; } li.push(b); }
   li.sort((a,b)=>b.s-a.s); const start=[]; for (const l of li) { if (start.every(q=>Math.hypot(q.p[0]-l.p[0],q.p[1]-l.p[1])>9)) start.push(l); if (start.length>=5) break; }
-  const fein=start.map(l=>verfeinere(K,lage,l.p)).sort((a,b)=>b.s-a.s), wahl=[];
-  for (const f of fein) if (f.s>.45*fein[0].s && wahl.every(q=>Math.hypot(q.p[0]-f.p[0],q.p[1]-f.p[1])>5)) wahl.push(f);
-  // Unter mehreren möglichen Lagen entscheiden Nadel und Schatten mit
-  let best=null; for (const f of wahl) { f.sp=spitzeSuchen(K,kal,lage,f.p,ref,cur); f.sch=f.sp?schattenSpitze(K,kal,lage,f.p,f.sp,ref,cur):null;
-    f.J=f.s/fein[0].s+(f.sp?.5*f.sp.guete:0)+(f.sch&&Math.abs(f.sch.t)<4?.5*Math.min(1,f.sch.staerke):0); if(!best||f.J>best.J) best=f; }
+  // Der Reihe nach verfeinern; ist die Nadel klar zu sehen, sind weitere Versuche unnötig
+  let best=null, top=0; for (const l of start) { const f=verfeinere(K,lage,l.p); top=Math.max(top,f.s); if (f.s<.45*top) continue;
+    f.sp=spitzeSuchen(K,kal,lage,f.p,ref,cur); const da=f.sp?f.sp.nadelDa:0; if (da<2.2) f.sch=f.sp?schattenSpitze(K,kal,lage,f.p,f.sp,ref,cur):null;
+    f.J=f.s/start[0].s*.8+(f.sp?.5*f.sp.guete:0)+.8*Math.min(1,da/2.5)+(f.sch&&Math.abs(f.sch.t)<4?.5*Math.min(1,f.sch.staerke):0); if (!best||f.J>best.J) best=f; if (da>=2.4&&f.sp.guete>.8&&f.s>=.8*top) break; }
   return best;
 }
 /** Spitze entlang der gefundenen Achse genau bestimmen: letzter Punkt, bis zu dem die Linie sichtbar ist */
@@ -113,14 +113,26 @@ function spitzeSuchen(K, kal, lage, p, ref, cur) {
   const hw=Math.max(1,Math.round(1.4*q)), se=Math.round(4.2*mm/.5), nm=Math.max(1,Math.round(.5*mm/.5));
   const st=O.map((o,j)=>{ const m=new Float32Array(N); for (let i=0;i<N;i++) { let a=0,b=0,c=0,z=0,r=0; for (let k=Math.max(0,i-hw);k<=Math.min(N-1,i+hw);k++) for (let l=Math.max(0,j-nm);l<=Math.min(O.length-1,j+nm);l++) { const B=bahn[l]; a+=B.v[k*3];b+=B.v[k*3+1];c+=B.v[k*3+2];r+=B.e[k];z++; }
     const s=Math.hypot(a,b,c)/z, rs=Math.hypot(sig*2.2/Math.sqrt(2*hw+1),.10*r/z,1); m[i]=Math.max(0,Math.min(1,(s-1.8*rs)/(5*rs))); } return m; });
-  const tau=.42; let best=null;
-  O.forEach((o,j)=>{ if (Math.abs(o)>2.2*mm) return; const pr=new Float32Array(N); for (let i=0;i<N;i++) pr[i]=bahn[j].neu[i]&&st[j][i]<tau?tau-.004:st[j][i]-.6*Math.min(st[Math.max(0,j-se)][i],st[Math.min(O.length-1,j+se)][i]);
-    let s=0; for (let i=N-1;i>=0;i--) { s+=pr[i]-tau; if (!best||s>best.s) best={s,i,o,pr}; } });
+  // Linien dürfen leicht versetzt und gedreht sein: das Modell trifft die Mitte des Schafts nicht immer genau
+  const tau=.42, sb=Math.round(8.5*mm/.5), drehpunkt=Math.min(N-1,Math.round(62*q)-t0), J=O.length-1; let best=null;
+  const profil=(o0,m)=>{ const pr=new Float32Array(N), bei=new Int16Array(N); for (let i=0;i<N;i++) { const j=Math.max(0,Math.min(J,Math.round((o0+m*(i-drehpunkt)+9*mm)/.5))); bei[i]=j; const v=st[j][i];
+    pr[i]=bahn[j].neu[i]&&v<tau?tau-.004:Math.max(v-.6*Math.min(st[Math.max(0,j-se)][i],st[Math.min(J,j+se)][i]), i+t0>9*q?.8*v-.6*Math.min(st[Math.max(0,j-sb)][i],st[Math.min(J,j+sb)][i]):0); } return { pr,bei }; };
+  for (let m=-.09;m<=.0901;m+=.015) for (let o0=-2.5*mm;o0<=2.5*mm;o0+=.5) { const { pr,bei }=profil(o0,m); let s=-(Math.abs(m)*22+Math.abs(o0)/mm*.4);
+    for (let i=N-1;i>=0;i--) { s+=pr[i]-tau; if (!best||s>best.s) best={ s,i,o:O[bei[i]],m,pr,bei }; } }
   const nq=Math.max(4,Math.round(14*q)); let sw=0; for (let i=best.i;i<Math.min(N,best.i+nq);i++) sw+=best.pr[i];
   // Breite direkt hinter dem Ende: so breit wie das Barrel? Dann ist die Nadel selbst unsichtbar.
-  const br=[]; const jm=O.findIndex(o=>o===best.o); for (let i=best.i+Math.round(3*q);i<=Math.min(N-1,best.i+Math.round(11*q));i++) { let a=jm,b=jm; while(a>0&&st[a-1][i]>.4)a--; while(b<O.length-1&&st[b+1][i]>.4)b++; br.push((b-a+1)*.5/mm); }
+  const br=[]; for (let i=best.i+Math.round(3*q);i<=Math.min(N-1,best.i+Math.round(11*q));i++) { let a=best.bei[i],b=a; while(a>0&&st[a-1][i]>.4)a--; while(b<O.length-1&&st[b+1][i]>.4)b++; br.push((b-a+1)*.5/mm); }
   br.sort((a,b)=>a-b); const breite=br[br.length>>1]||0;
-  const t=t0+best.i+hw*.7; return { breite, q:q/mm, u:A[0]+ex*t-ey*best.o, v:A[1]+ey*t+ex*best.o, guete:sw/nq, verschoben:(t0+best.i)/q };
+  // Ende genau bestimmen: Wo hat das Bild wirklich die Farbe der Nadel (und nicht nur die ihres Schattens)?
+  let t=t0+best.i+hw*.7, quer=best.o, nadelDa=0;
+  const wert=(b,i,o,k)=>{ const u=A[0]+ex*(t0+i)-ey*o, w=A[1]+ey*(t0+i)+ex*o, X=u|0, Y=w|0, fx=u-X, fy=w-Y; if (X<1||Y<1||X>=W-2||Y>=ref.h-2) return 0; const j=(Y*W+X)*4+k; return (b.data[j]*(1-fx)+b.data[j+4]*fx)*(1-fy)+(b.data[j+4*W]*(1-fx)+b.data[j+4*W+4]*fx)*fy; };
+  if (breite<=6.5) { // Nadel zu sehen: ihre Farbe holen und nur mit ihr Richtung und Ende genau bestimmen
+    const L=[[],[],[]]; for (let i=best.i+Math.round(3*q);i<=Math.min(N-1,best.i+Math.round(10*q));i++) { let m=null; for (let o=O[best.bei[i]]-1.6*mm;o<=O[best.bei[i]]+1.6*mm;o+=.5) { const c=[0,1,2].map(k=>wert(cur,i,o,k)), d=Math.hypot(...c.map((v,k)=>v-wert(ref,i,o,k)*g[k])); if (!m||d>m.d) m={ d,c }; } if (m&&m.d>25) m.c.forEach((v,k)=>L[k].push(v)); }
+    if (L[0].length>=4) { const nadel=L.map(l=>l.sort((x,y)=>x-y)[l.length>>1]), ip=Math.min(N-1,best.i+Math.round(12*q)), a=Math.max(0,best.i-Math.round(3*q)), op=O[best.bei[ip]], bo=Math.round(6*mm), nb=2*bo+1, f=new Float32Array((ip-a+1)*nb);
+      for (let i=a;i<=ip;i++) for (let z=0;z<nb;z++) { const o=op+(z-bo)*.5; let d2=0,dd=0; for (let k=0;k<3;k++) { const rf=wert(ref,i,o,k)*g[k], n=nadel[k]-rf; d2+=n*n; dd+=(wert(cur,i,o,k)-rf)*n; } f[(i-a)*nb+z]=d2>32*32&&!bahn[best.bei[i]].neu[i]?Math.max(-.5,Math.min(.5,dd/d2-.55)):d2>12*12?Math.max(-.12,Math.min(.12,(dd/d2-.5)*.3)):-.02; }
+      let fein=null; for (let m=-.2;m<=.2001;m+=.02) for (let o0=-3*mm;o0<=3*mm;o0+=.5) { let sum=-Math.abs(m-best.m)*4; for (let i=ip;i>=a;i--) { const z=Math.round((o0+m*(i-ip))/.5)+bo; if (z<2||z>nb-3) break; const r=(i-a)*nb+z; sum+=(f[r-2]+2*f[r]+f[r+2])/4; if (!fein||sum>fein.sum) fein={ sum,i,o:op+o0+m*(i-ip) }; } }
+      if (fein&&fein.sum>1) { t=t0+fein.i; quer=fein.o; nadelDa=fein.sum/q; } } }
+  best.o=quer; return { nadelDa, breite, q:q/mm, u:A[0]+ex*t-ey*best.o, v:A[1]+ey*t+ex*best.o, guete:sw/nq, verschoben:(t0+best.i)/q };
 }
 /** Der Schatten beginnt genau an der Spitze: Schnittpunkt von Schattenlinie und Pfeilachse suchen */
 function schattenSpitze(K, kal, lage, p, sp, ref, cur) {
@@ -154,15 +166,17 @@ function neutral(K, lage, liste) {
 export function findePfeile(ref, cur, kal, lage, opt={}) {
   const B=opt.B||bereich(kal,lage), K=opt.K||karte(ref,cur,B), aus=[], mm=lage.P(0,0,0)[2]; K.mm2=mm*mm;
   if (opt.bekannt?.length) neutral(K,lage,opt.bekannt);
-  for (let n=0;n<(opt.max??2);n++) {
+  const alt=K.neutral; for (let n=0;n<(opt.max??2);n++) {
     const f=einPfeil(K,kal,lage,ref,cur); if (!f) break; const flaeche=f.s/(mm*mm); // in mm² gewonnene Fläche
     if (flaeche < (n?170:90)) break;
-    const {sp,sch}=f; let ohneNadel=false; if (sch&&sch.t<-2.5&&(sch.staerke>.78&&sch.t<-9||sch.staerke>.5&&unsichtbar(K,sp,sch,f.p,lage,ref,cur))) { // Nadel war offenbar nicht ganz sichtbar: Richtung Schattenansatz verlängern
+    let deck=0; if (alt) for (let i=0;i<20;i++) { const l=f.p[4]*(i+.5)/28, nn=Math.hypot(f.p[2],f.p[3],1), q=lage.P(f.p[0]+f.p[2]/nn*l,f.p[1]+f.p[3]/nn*l,l/nn), u=Math.round(q[0]-K.x0), v=Math.round(q[1]-K.y0); if (u>=0&&v>=0&&u<K.w&&v<K.h&&alt[v*K.w+u]) deck+=.05; }
+    if (deck>.6&&flaeche<300&&!(f.sp&&f.sp.nadelDa>=2.4&&deck<.85)) { loesche(K,lage,f.p); continue; } // liegt auf einem schon steckenden Pfeil: der hat sich nur bewegt
+    const {sp,sch}=f; let ohneNadel=false; if (sch&&sch.t<-2.5&&sp.nadelDa<3&&(sch.staerke>.78&&sch.t<-9||sch.staerke>.5&&unsichtbar(K,sp,sch,f.p,lage,ref,cur))) { // Nadel war offenbar nicht ganz sichtbar: Richtung Schattenansatz verlängern
       const f=(sch.t+1.5)/sch.t; sp.fertig=1; sp.u+=(sch.u-sp.u)*f; sp.v+=(sch.v-sp.v)*f; }
     if (sp&&!sp.fertig&&sp.breite>(opt.breite??5)&&sp.breite<11&&!(sch&&sch.staerke>.6&&Math.abs(sch.t)<5)) { // nur das Barrel gefunden: um die übliche Nadellänge verlängern
       ohneNadel=true; const H=lage.P(f.p[0]+f.p[2]*f.p[4],f.p[1]+f.p[3]*f.p[4],f.p[4]), l=Math.hypot(H[0]-sp.u,H[1]-sp.v), nl=25*sp.q*mm, passt=sch&&sch.staerke>.25&&Math.abs(-sch.t*mm-nl)<9*mm, d=passt?-sch.t*mm-1.5*mm:nl; sp.u-=(H[0]-sp.u)/l*d; sp.v-=(H[1]-sp.v)/l*d; }
-    const [x,y]=sp?zurScheibe(kal,sp.u,sp.v):f.p, nb=nachbar(x,y), [px,py]=zumBild(kal,x,y), h=lage.P(f.p[0]+f.p[2]*f.p[4],f.p[1]+f.p[3]*f.p[4],f.p[4]);
-    aus.push({ x,y,px,py,heck:[h[0],h[1]],feld:feld(x,y),alternativ:nb.feld,abstand:nb.abstand,staerke:flaeche,sicher:sp?sp.guete*(ohneNadel?.5:1):0,sch,breite:sp?.breite,unsicher:nb.abstand<2.2||!sp||sp.guete*(ohneNadel?.5:1)<.6||!!(sch&&!sp.fertig&&sch.staerke>.6&&Math.abs(sch.t)>5)||flaeche<220,p:f.p });
+    const [x0,y0]=sp?zurScheibe(kal,sp.u,sp.v):f.p, [px,py]=zumBild(kal,x0,y0), [x,y]=richte(kal,x0,y0), nb=nachbar(x,y), h=lage.P(f.p[0]+f.p[2]*f.p[4],f.p[1]+f.p[3]*f.p[4],f.p[4]);
+    aus.push({ x,y,deck,px,py,heck:[h[0],h[1]],feld:feld(x,y),alternativ:nb.feld,abstand:nb.abstand,staerke:flaeche,sicher:sp?sp.guete*(ohneNadel?.5:1):0,sch,breite:sp?.breite,nadelDa:sp?.nadelDa,unsicher:sp&&sp.nadelDa>=2.4?nb.abstand<1.3||flaeche<220:nb.abstand<2.2||!sp||sp.guete*(ohneNadel?.5:1)<.6||!!(sch&&!sp.fertig&&sch.staerke>.6&&Math.abs(sch.t)>5)||flaeche<220,p:f.p });
     loesche(K,lage,f.p);
   }
   aus.karte=K; return aus;

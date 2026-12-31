@@ -17,19 +17,29 @@ export class Kamera {
     if (demo) { this.sim = new Arbeiter('vorfuehrung.js'); await new Promise((ja, nein) => { this.sim.onmessage = e => { this.simBild = e.data; ja(); }; this.sim.onerror = () => nein(Error('Vorführung konnte nicht starten')); this.sim.postMessage({ typ: 'start' }); }); }
     else {
       if (!navigator.mediaDevices?.getUserMedia) throw Error('Die Kamera ist nur über die https-Adresse verfügbar. Öffne die Adresse, die mit https:// beginnt.');
-      const wunsch = { facingMode: { ideal: 'environment' }, width: { ideal: hd ? 3840 : 1920 }, height: { ideal: hd ? 2160 : 1080 }, frameRate: { ideal: 24, max: 30 } };
+      const wunsch = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 15, max: 30 } };
       try { this.strom = await navigator.mediaDevices.getUserMedia({ audio: false, video: wunsch }); }
       catch (e) { throw Error(e.name === 'NotAllowedError' ? 'Kamera nicht erlaubt. Gib sie in den Browser-Einstellungen für diese Seite frei.' : e.name === 'NotFoundError' ? 'Keine Kamera gefunden.' : 'Kamera nicht verfügbar: ' + e.message); }
       this.video.srcObject = this.strom; await this.video.play(); this.melde({ typ: 'diagnose', was: 'kamera-an', bild: [this.video.videoWidth, this.video.videoHeight], einstellung: (({ deviceId, groupId, ...e }) => e)(this.strom.getVideoTracks()[0].getSettings?.() || {}) }); this.strom.getVideoTracks()[0].onended = () => { this.an = false; this.melde({ typ: 'kamera-aus' }); };
     }
-    this.an = true; this.frei = true; this._takt(); this._wach();
+    this.an = true; this.frei = true; this.ruheBild = null; this.regung = performance.now(); this._takt(); this._wach();
   }
   async _wach() { try { this.sperre = await navigator.wakeLock?.request('screen'); } catch {} }
   async stopp() { this.an = false; clearTimeout(this.uhr); this.strom?.getTracks().forEach(t => t.stop()); this.strom = null; this.sim?.terminate(); this.sim = null; this.simBild = null; this.info = null; this.worker.postMessage({ typ: 'vergiss' }); try { await this.sperre?.release(); } catch {} this.sperre = null; }
   get masse() { return this.demo ? [this.simBild?.w || 960, this.simBild?.h || 540] : [this.leinwand.width, this.leinwand.height]; }
+  /** Akku schonen: solange sich im winzigen Vorschaubild nichts tut, keine vollen Bilder auswerten */
+  _nichtsLos() {
+    const v = this.video, jetzt = performance.now(), W = v.videoWidth > v.videoHeight ? 176 : 99, H = v.videoWidth > v.videoHeight ? 99 : 176; if (v.readyState < 2) return false;
+    if (!this.mini || this.mini.canvas.width !== W) { const c = document.createElement('canvas'); c.width = W; c.height = H; this.mini = c.getContext('2d', { willReadFrequently: true }); this.ruheBild = null; }
+    this.mini.drawImage(v, 0, 0, W, H); const d = this.mini.getImageData(0, 0, W, H).data, n = new Uint8Array(W * H); let s = 0; for (let i = 0; i < n.length; i++) s += n[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2;
+    const alt = this.ruheBild; if (alt) { const f = alt.s / Math.max(1, s); let z = 0; for (let i = 0; i < n.length; i++) if (Math.abs(n[i] * f - alt.n[i]) > 20) z++; if (z > 7) { this.regung = jetzt; this.ruheBild = null; } }
+    if (this.unruhig || this.bewegt) this.regung = jetzt; const still = jetzt - this.regung > 3500; if (still && !this.ruheBild) this.ruheBild = { n, s };
+    return still && !!this.ruheBild && jetzt - this.gesendet < 4000; // alle 4 s trotzdem ein volles Bild
+  }
   _takt() {
-    if (!this.an) return; this.uhr = setTimeout(() => this._takt(), 110); if (document.hidden) { this.gesendet = performance.now(); return; }
+    if (!this.an) return; this.uhr = setTimeout(() => this._takt(), this.schlaeft ? 200 : 110); this.schlaeft = false; if (document.hidden) { this.gesendet = performance.now(); return; }
     if (!this.frei) { if (this.worker.art && performance.now() - this.gesendet > 12000) { this.info = null; this._auge(); this.melde({ typ: 'verloren', grund: 'Die Bilderkennung hing und wurde neu gestartet' }); } return; } let b;
+    if (!this.demo && this.darfSparen?.() && this.info && this._nichtsLos()) { this.schlaeft = true; return; }
     if (this.demo) { if (!this.simBild) return; b = { w: this.simBild.w, h: this.simBild.h, buf: this.simBild.data.slice().buffer }; }
     else { const v = this.video; if (v.readyState < 2 || !v.videoWidth) return; const f = Math.min(1, this.kante / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * f), h = Math.round(v.videoHeight * f); if (this.leinwand.width !== w || this.leinwand.height !== h) { this.leinwand.width = w; this.leinwand.height = h; } this.ctx.drawImage(v, 0, 0, w, h); b = { w, h, buf: this.ctx.getImageData(0, 0, w, h).data.buffer }; }
     this.frei = false; this.gesendet = performance.now(); this.worker.postMessage({ typ: 'bild', t: performance.now(), ...b }, [b.buf]);
