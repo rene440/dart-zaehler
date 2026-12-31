@@ -1,0 +1,55 @@
+// Kamera (oder Vorführbild), Bildtakt und Verbindung zum Erkennungs-Worker
+import { Arbeiter } from './arbeiter.js';
+export class Kamera {
+  constructor(melde) {
+    this.melde = melde; this.video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true }); this.video.setAttribute('playsinline', ''); this.video.setAttribute('muted', '');
+    this.video.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1'; document.body.append(this.video); // iPhones liefern sonst teils stehende oder schwarze Bilder
+    this.leinwand = document.createElement('canvas'); this.ctx = this.leinwand.getContext('2d', { willReadFrequently: true });
+    this.frei = true; this.info = null; this.an = false; this.nr = 0; this.offen = new Map();
+    this._auge();
+  }
+  _auge() {
+    this.worker?.terminate(); for (const ja of this.offen.values()) ja({}); this.offen.clear(); this.frei = true; const w = this.worker = new Arbeiter('auge.js');
+    w.onmessage = e => { if (w === this.worker) this._antwort(e.data); }; w.onerror = e => { this.melde({ typ: 'fehler', text: 'Die Bilderkennung ist abgestürzt: ' + (e.message || 'unbekannt') }); }; w.onbereit = (art, gruende) => this.melde({ typ: 'diagnose', was: 'erkennung-bereit', art, gruende });
+  }
+  async start({ hd = false, demo = false } = {}) {
+    await this.stopp(); this.demo = demo; this.kante = hd ? 1920 : 1280;
+    if (demo) { this.sim = new Arbeiter('vorfuehrung.js'); await new Promise((ja, nein) => { this.sim.onmessage = e => { this.simBild = e.data; ja(); }; this.sim.onerror = () => nein(Error('Vorführung konnte nicht starten')); this.sim.postMessage({ typ: 'start' }); }); }
+    else {
+      if (!navigator.mediaDevices?.getUserMedia) throw Error('Die Kamera ist nur über die https-Adresse verfügbar. Öffne die Adresse, die mit https:// beginnt.');
+      const wunsch = { facingMode: { ideal: 'environment' }, width: { ideal: hd ? 3840 : 1920 }, height: { ideal: hd ? 2160 : 1080 }, frameRate: { ideal: 24, max: 30 } };
+      try { this.strom = await navigator.mediaDevices.getUserMedia({ audio: false, video: wunsch }); }
+      catch (e) { throw Error(e.name === 'NotAllowedError' ? 'Kamera nicht erlaubt. Gib sie in den Browser-Einstellungen für diese Seite frei.' : e.name === 'NotFoundError' ? 'Keine Kamera gefunden.' : 'Kamera nicht verfügbar: ' + e.message); }
+      this.video.srcObject = this.strom; await this.video.play(); this.melde({ typ: 'diagnose', was: 'kamera-an', bild: [this.video.videoWidth, this.video.videoHeight], einstellung: (({ deviceId, groupId, ...e }) => e)(this.strom.getVideoTracks()[0].getSettings?.() || {}) }); this.strom.getVideoTracks()[0].onended = () => { this.an = false; this.melde({ typ: 'kamera-aus' }); };
+    }
+    this.an = true; this.frei = true; this._takt(); this._wach();
+  }
+  async _wach() { try { this.sperre = await navigator.wakeLock?.request('screen'); } catch {} }
+  async stopp() { this.an = false; clearTimeout(this.uhr); this.strom?.getTracks().forEach(t => t.stop()); this.strom = null; this.sim?.terminate(); this.sim = null; this.simBild = null; this.info = null; this.worker.postMessage({ typ: 'vergiss' }); try { await this.sperre?.release(); } catch {} this.sperre = null; }
+  get masse() { return this.demo ? [this.simBild?.w || 960, this.simBild?.h || 540] : [this.leinwand.width, this.leinwand.height]; }
+  _takt() {
+    if (!this.an) return; this.uhr = setTimeout(() => this._takt(), 110); if (document.hidden) { this.gesendet = performance.now(); return; }
+    if (!this.frei) { if (this.worker.art && performance.now() - this.gesendet > 12000) { this.info = null; this._auge(); this.melde({ typ: 'verloren', grund: 'Die Bilderkennung hing und wurde neu gestartet' }); } return; } let b;
+    if (this.demo) { if (!this.simBild) return; b = { w: this.simBild.w, h: this.simBild.h, buf: this.simBild.data.slice().buffer }; }
+    else { const v = this.video; if (v.readyState < 2 || !v.videoWidth) return; const f = Math.min(1, this.kante / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * f), h = Math.round(v.videoHeight * f); if (this.leinwand.width !== w || this.leinwand.height !== h) { this.leinwand.width = w; this.leinwand.height = h; } this.ctx.drawImage(v, 0, 0, w, h); b = { w, h, buf: this.ctx.getImageData(0, 0, w, h).data.buffer }; }
+    this.frei = false; this.gesendet = performance.now(); this.worker.postMessage({ typ: 'bild', t: performance.now(), ...b }, [b.buf]);
+  }
+  _antwort(m) {
+    if (m.fehler) { console.error(m.fehler); if (m.typ === 'bild') this.frei = true; }
+    if (m.typ === 'bild') { this.frei = true; if (m.info !== undefined) this.info = m.info; this.phase = m.phase; this.bewegt = m.bewegt > .004; this.ms = m.ms; this.melde({ typ: 'takt' }); for (const e of m.ereignisse || []) { if (e.typ === 'verloren') this.info = null; this.melde(e); } return; }
+    if ('info' in m) this.info = m.info; const ja = this.offen.get(m.id); this.offen.delete(m.id); ja?.(m);
+  }
+  _frage(o) { return new Promise(ja => { const id = ++this.nr; this.offen.set(id, ja); setTimeout(() => { if (this.offen.delete(id)) ja({ zeitlimit: true }); }, 15000); this.worker.postMessage({ ...o, id }); }); }
+  /** Nach Bildschirmsperre oder App-Wechsel weitermachen */
+  async weiter() { if (!this.an || this.demo) return true; const s = this.strom?.getVideoTracks()[0]; if (!s || s.readyState === 'ended') return false; if (this.video.paused) try { await this.video.play(); } catch { return false; } return true; }
+  suche() { return this._frage({ typ: 'suche' }); }
+  punkte(p) { return this._frage({ typ: 'punkte', punkte: p }); }
+  drehen(n) { return this._frage({ typ: 'drehen', n }); }
+  neustart() { return this._frage({ typ: 'neustart' }); }
+  demoBefehl(typ, daten = {}) { if (this.sim) { this.sim.onmessage = e => { this.simBild = e.data; }; this.sim.postMessage({ typ, ...daten }); } }
+  /** Aktuelles Bild auf eine Leinwand zeichnen */
+  zeichne(c) {
+    const [w, h] = this.masse; if (!w || !h) return null; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const g = c.getContext('2d');
+    if (this.demo) { if (this.simBild) g.putImageData(new ImageData(this.simBild.data, w, h), 0, 0); } else g.drawImage(this.leinwand, 0, 0); return g;
+  }
+}
