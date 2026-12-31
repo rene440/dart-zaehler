@@ -1,8 +1,8 @@
 import { speicher, spiele, neuId, FARBEN, sicherung, einspielen } from './speicher.js';
 import { MODI, TURNIERMODI, STANDARD, rechne, vonId, zahlenVerteilen } from './spiel.js';
 import { mitte, sprich, R, feld } from './scheibe.js';
-import { zumBild, zurScheibe } from './kamera-modell.js';
-import { richte } from './kalibrierung.js';
+import { zumBild } from './kamera-modell.js';
+import { scheibenfoto, fotoFeld } from './foto.js';
 import { effekt, effektVon } from './effekt.js';
 import { Kamera } from './kamera.js';
 import { Netz, praefix, raumCode, MIT_SERVER } from './netz.js';
@@ -53,7 +53,7 @@ function setzeWurf(i, w) { const g = S.spiel; if (g.besitzer) { w.g = speicher.g
 function wurf(w, bild) {
   const g = S.spiel, st = stand(); if (st.fertig) return; if (!meinZug(st)) return hinweis(`${st.spieler[st.dran].name} ist dran`);
   if (S.kamAn && w.auto && S.seitLeer > 0 && !st.aufnahme.length) return hinweis('Erst die Pfeile ziehen');
-  const i = g.wuerfe.length; setzeWurf(i, { t: Date.now(), ...w }); if (S.kamAn) merke('wurf'); if (S.kamAn) probe('wurf', { index: i, wurf: w }); if (S.kamAn && w.auto) S.seitLeer++; if (bild) S.bilder[i] = bild; geaendert(true); if (bild) sende(jpeg(bild));
+  const i = g.wuerfe.length; setzeWurf(i, { t: Date.now(), ...w }); if (S.kamAn) merke('wurf'); if (S.kamAn) probe('wurf', { index: i, wurf: w }); if (S.kamAn && w.auto) S.seitLeer++; if (bild) { S.bilder[i] = bild; if (S.kamAn && w.auto) bild.foto = jetztFoto(bild.kal); const alt = Object.keys(S.bilder).filter(k => S.bilder[k].foto); for (const k of alt.slice(0, -9)) delete S.bilder[k].foto; } geaendert(true); if (bild) sende(jpeg(bild));
 }
 function aufnahmeEnde(leer) { const st = stand(); if (st.fertig || !meinZug(st) || (!st.aufnahme.length && !leer)) return; setzeWurf(S.spiel.wuerfe.length, { ende: true, leer: !!leer }); geaendert(true); }
 function zurueck() { const g = S.spiel, l = g.wuerfe.at(-1); if (!l) return; if (g.besitzer) { if (l.g !== speicher.geraet) return hinweis('Der letzte Wurf kam vom Mitspieler'); S.netz.setze({ [`w/${g.id}/${String(g.wuerfe.length - 1).padStart(4, '0')}`]: null }); } g.wuerfe.pop(); if (!l.ende && l.auto) S.seitLeer = Math.max(0, S.seitLeer - 1); if (l.ende || !l.auto) S.seitLeer = 0; geaendert(); }
@@ -73,7 +73,7 @@ function ereignis(e) {
   if (['unklar', 'leer', 'kamera-bewegt', 'licht-geaendert', 'verdeckt'].includes(e.typ)) probe(e.typ);
   if (e.typ === 'pfeil') wurf({ f: e.feld.id, x: Math.round(e.x * 10) / 10, y: Math.round(e.y * 10) / 10, auto: true, ...(e.unsicher ? { unsicher: true, alt: e.alternativ.id } : {}) }, e.ausschnitt);
   else if (e.typ === 'leer') { const hatte = S.seitLeer > 0; S.seitLeer = 0; if (hatte && stand().aufnahme.length) aufnahmeEnde(); else { male(); sende(); } }
-  else if (e.typ === 'kamera-bewegt') hinweis('Kamera hat sich bewegt – neu ausgerichtet', 4000);
+  else if (e.typ === 'kamera-bewegt') { hinweis('Handy hat sich bewegt – Scheibe neu ausgerichtet', 4000); }
   else if (e.typ === 'verdeckt') hinweis('Scheibe nicht zu sehen', 4000);
   else if (e.typ === 'verloren') { hinweis((e.grund || 'Bild gedreht') + ' – Scheibe wird neu gesucht', 4000); S.kamAn = false; autoFrisch(); zu('kamera'); }
 }
@@ -152,7 +152,7 @@ const SEITEN = {
     const an = speicher.wahl.filter(id => speicher.spieler.some(s => s.id === id)), l = speicher.laufend;
     seite.innerHTML = `<div class="kopf"><h1>Dart-Zähler</h1>${knopf('einstellungen', 'Einstellungen', 'leise')}</div>${l && !S.spiel && l.wuerfe?.length ? `<div class="stand warn reihe" style="justify-content:space-between"><span>Es läuft noch ein Spiel.</span><span class="reihe">${knopf('weiterspielen', 'Weiterspielen')}${knopf('verwerfen', 'Beenden', 'leise')}</span></div>` : ''}
     <h2>Wer spielt?</h2><div class="reihe">${spielerChips('waehle', an)}${speicher.spieler.length ? knopf('spielerverw', 'Bearbeiten', 'leise') : ''}</div><form class="reihe" data-form="spieler" style="margin-top:10px"><input type="text" name="name" maxlength="20" placeholder="Neuer Name" aria-label="Neuer Spieler" autocomplete="off" style="flex:1;max-width:260px">${'<button class="k">Hinzufügen</button>'}</form>
-    <h2>Was wird gespielt?</h2>${modusWahl()}<div class="los">${knopf('los', !an.length ? 'Erst Spieler wählen' : an.length < (MODI[cfg.modus].min || 1) ? 'Dafür braucht es zwei Spieler' : 'Los geht’s', 'haupt breit', an.length >= (MODI[cfg.modus].min || 1) ? '' : 'disabled')}</div>`;
+    <h2>Was wird gespielt?</h2>${modusWahl()}<div class="los">${knopf('los', !an.length ? 'Erst Spieler wählen' : an.length < (MODI[cfg.modus].min || 1) ? 'Dafür braucht es zwei Spieler' : 'Los geht’s', 'haupt breit', an.length >= (MODI[cfg.modus].min || 1) ? '' : 'disabled')}</div><div class="reihe fuss">${knopf('hilfe', 'So geht’s', 'leise')}${knopf('teilen', 'Link an Freunde schicken', 'leise')}</div>`;
   },
   kamera: kameraSeite,
   spiel() {
@@ -220,17 +220,23 @@ function onlineAbgleich() {
 
 // ---------- Korrektur / Eintragen
 let kor;
+/** Ganze Scheibe aus dem aktuellen Kamerabild */
+function jetztFoto(kal) { const k = S.kamera, q = kal || k?.info?.kal; if (!k?.an || !q) return null; const c = document.createElement('canvas'); if (!k.zeichne(c) || c.width !== q.w) return null; return scheibenfoto(c, q); }
+/** Foto zum Wurf: gemerktes, sonst das jetzige, solange die Pfeile dieser Aufnahme noch stecken */
+function fotoZu(i) { const b = S.bilder[i]; if (b?.foto) return b.foto; if (!S.kamAn || S.demo && !S.kamera?.simBild) return null; return i == null || S.seitLeer > 0 && blick().aufnahme.wuerfe.some(w => w.index === i) ? jetztFoto() : null; }
 function korrektur(i) {
-  const w = i == null ? null : S.spiel.wuerfe[i]; kor = { i, ring: 'S' }; const b = S.bilder[i], f = w && vonId(w.f);
+  const w = i == null ? null : S.spiel.wuerfe[i]; kor = { i, ring: 'S' }; const b = S.bilder[i], f = w && vonId(w.f), foto = fotoZu(i);
   blatt.innerHTML = `<div class="kopf"><h1>${w ? 'Wurf korrigieren' : 'Wurf eintragen'}</h1><button class="k leise" data-tat="blattzu">Schließen</button></div>
   ${w ? `<div class="reihe"><p>Gezählt: <b>${h(f.name)}</b></p>${w.unsicher && !w.korrigiert ? knopf('korok', `${h(f.name)} stimmt`, 'haupt') + (w.alt ? knopf('koralt', `Es war ${h(vonId(w.alt).name)}`) : '') : ''}${knopf('korweg', 'Wurf löschen', 'leise')}</div>` : ''}
-  <p id="lupe" style="margin-top:10px">${b?.kal ? 'Finger auf das Foto legen und bis zur Pfeilspitze schieben' : 'Finger auf die Scheibe legen und schieben, oder unten wählen'}</p>${b?.kal ? '<div class="korfoto" data-kor="foto"></div>' : `<div class="brettfeld" style="max-width:min(360px,52dvh)" data-kor="brett">${brett(w ? [{ x: w.x, y: w.y, farbe: '#ead9b0', nr: '' }] : [])}</div>`}${knopf('korneu', '', 'haupt')}
+  <p id="lupe" style="margin-top:10px">${foto ? 'Tippe auf deinen Pfeil, das Bild zoomt heran' : 'Finger auf die Scheibe legen und schieben, oder unten wählen'}</p>${foto ? `<div class="korfoto"></div>${knopf('korganz', 'Ganze Scheibe zeigen', 'leise', 'hidden')}` : `<div class="brettfeld" style="max-width:min(360px,52dvh)" data-kor="brett">${brett(w ? [{ x: w.x, y: w.y, farbe: '#ead9b0', nr: '' }] : [])}</div>`}${knopf('korneu', '', 'haupt')}
   <div class="ringe" style="margin-top:12px">${[['S', 'Einfach'], ['D', 'Doppel'], ['T', 'Triple']].map(([r, t]) => `<button data-tat="korring" data-r="${r}" aria-pressed="${r === 'S'}">${t}</button>`).join('')}</div>
   <div class="ziffern">${Array.from({ length: 20 }, (_, n) => `<button data-tat="korzahl" data-n="${n + 1}">${n + 1}</button>`).join('')}<button data-tat="korzahl" data-n="25">25</button></div>${knopf('kordaneben', 'Daneben', 'breit')}`;
   const nb = blatt.querySelector('[data-tat=korneu]'); nb.id = 'korneu'; nb.hidden = true;
-  if (b?.kal) { const o = $('.korfoto'); o.append(aufLeinwand(b, true)); kreuz(o, b.x / b.g, b.y / b.g); } if (!blatt.open) blatt.showModal();
+  if (!blatt.open) blatt.showModal(); if (!foto) return;
+  const o = $('.korfoto'), l = $('#lupe'), g = $('[data-tat=korganz]'); let nah = false; o.addEventListener('zoom', e => { nah = e.detail; g.hidden = !nah; });
+  kor.foto = fotoFeld(o, foto, w && b?.kal && w.auto ? zumBild(b.kal, w.x, w.y) : null, ort => { kor.ort = ort; l.innerHTML = `<b>${h(ort.feld.name)}</b>`; }, () => { korZeig(); if (nah) l.innerHTML = `<b>${h(kor.ort.feld.name)}</b> – Finger auflegen und schieben, bis die Lupe auf der Spitze steht`; });
 }
-function kreuz(o, x, y) { let k = o.querySelector('.kreuz'); if (!k) { k = document.createElement('i'); k.className = 'kreuz'; o.append(k); } k.style.left = x * 100 + '%'; k.style.top = y * 100 + '%'; }
+function korZeig() { const k = $('#korneu'); k.textContent = `${kor.ort.feld.name} übernehmen`; k.hidden = false; k.scrollIntoView({ block: 'nearest' }); }
 /** Lupe über dem Finger; nimmt Foto oder gezeichnete Scheibe */
 function glas(quelle, e, x, y) {
   let g = $('#glas'); if (!g) { g = document.createElement('div'); g.id = 'glas'; const q = quelle.cloneNode(true); if (quelle.tagName === 'CANVAS') q.getContext('2d').drawImage(quelle, 0, 0); q.querySelector?.('.marke')?.remove(); g.append(q); (blatt.open ? blatt : document.body).append(g); }
@@ -247,12 +253,11 @@ let zieh; document.addEventListener('pointerdown', e => {
 }); 
 function zeigOrt(e) {
   const text = o => { const l = $('#lupe') || $('.ansage'); if (l) l.textContent = o.feld.name; zieh.ort = o; };
-  if (zieh.dataset.kor === 'foto') { const c = $('canvas', zieh), r = c.getBoundingClientRect(), b = S.bilder[kor.i], gr = x => Math.max(0, Math.min(1, x)), x = gr((e.clientX - r.left) / r.width), y = gr((e.clientY - r.top) / r.height), [mx, my] = richte(b.kal, ...zurScheibe(b.kal, b.x0 + x * b.g, b.y0 + y * b.g)); kreuz(zieh, x, y); glas(c, e, x, y); return text({ x: Math.round(mx * 10) / 10, y: Math.round(my * 10) / 10, feld: feld(mx, my) }); }
   const svg = $('svg', zieh), o = ort(svg, e); let m = $('.marke', svg); if (!m) { m = document.createElementNS('http://www.w3.org/2000/svg', 'g'); m.setAttribute('class', 'marke'); m.innerHTML = '<path d="M-226 0H226M0-226V226" stroke="#fff" stroke-width="1"/><circle r="6" fill="none" stroke="#fff" stroke-width="2"/>'; svg.append(m); } m.setAttribute('transform', `translate(${o.x} ${o.y})`); const r = svg.getBoundingClientRect(); glas(svg, e, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); text(o);
 }
 const loslassen = () => { $('#glas')?.remove(); zieh = null; };
 document.addEventListener('pointermove', e => { if (zieh) zeigOrt(e); }); document.addEventListener('pointercancel', loslassen); document.addEventListener('contextmenu', e => { if (e.target.closest('[data-kor],[data-eingabe]')) e.preventDefault(); });
-document.addEventListener('pointerup', () => { if (!zieh) return; const f = zieh, o = f.ort; loslassen(); if (!f.hasAttribute('data-kor')) return wurf({ f: o.feld.id, x: o.x, y: o.y }); kor.ort = o; const k = $('#korneu'); k.textContent = `${o.feld.name} übernehmen`; k.hidden = false; k.scrollIntoView({ block: 'nearest' }); });
+document.addEventListener('pointerup', () => { if (!zieh) return; const f = zieh, o = f.ort; loslassen(); if (!f.hasAttribute('data-kor')) return wurf({ f: o.feld.id, x: o.x, y: o.y }); kor.ort = o; korZeig(); });
 
 // ---------- Bedienung
 const fragen = (text, ja, tat, d = '') => { blatt.innerHTML = `<p style="font-size:18px;margin-bottom:16px">${text}</p><div class="reihe">${knopf(tat, ja, 'haupt', d)}<button class="k" data-tat="blattzu">Abbrechen</button></div>`; if (!blatt.open) blatt.showModal(); };
@@ -271,7 +276,7 @@ const TAT = {
   weiter: () => { if (S.kamAn && S.seitLeer && !stand().aufnahme.length) { S.kamera.neustart(); S.seitLeer = 0; male(); sende(); } else { S.seitLeer = 0; aufnahmeEnde(true); } },
   korring: b => { kor.ring = b.dataset.r; for (const x of blatt.querySelectorAll('.ringe button')) x.setAttribute('aria-pressed', x === b); },
   korzahl: b => { const n = +b.dataset.n; if (n === 25) { if (kor.ring === 'T') return hinweis('Triple Bull gibt es nicht'); return korSetze(kor.ring === 'D' ? 'DB' : 'SB'); } korSetze(kor.ring + n); },
-  korneu: () => kor.ort && korSetze(kor.ort.feld.id, [kor.ort.x, kor.ort.y]), kordaneben: () => korSetze('M'), koralt: () => { const w = S.spiel.wuerfe[kor.i], i = kor.i; blatt.close(); const n = { ...w, f: w.alt, korrigiert: true }; delete n.unsicher; setzeWurf(i, n); geaendert(); }, korok: () => { const w = { ...S.spiel.wuerfe[kor.i] }; delete w.unsicher; setzeWurf(kor.i, w); blatt.close(); geaendert(); },
+  korganz: () => kor.foto?.ganz(), korneu: () => kor.ort && korSetze(kor.ort.feld.id, [kor.ort.x, kor.ort.y]), kordaneben: () => korSetze('M'), koralt: () => { const w = S.spiel.wuerfe[kor.i], i = kor.i; blatt.close(); const n = { ...w, f: w.alt, korrigiert: true }; delete n.unsicher; setzeWurf(i, n); geaendert(); }, korok: () => { const w = { ...S.spiel.wuerfe[kor.i] }; delete w.unsicher; setzeWurf(kor.i, w); blatt.close(); geaendert(); },
   korweg: () => { const g = S.spiel, i = kor.i; blatt.close(); if (g.besitzer) { if (i !== g.wuerfe.length - 1) return hinweis('Online lässt sich nur der letzte Wurf löschen'); return zurueck(); } if (g.wuerfe[i].auto) S.seitLeer = Math.max(0, S.seitLeer - 1); g.wuerfe.splice(i, 1); S.bilder = {}; geaendert(); },
   abbruch: () => { if (S.spiel && !S.spiel.wuerfe.length && !S.spiel.besitzer) spielEnde(); else S.spiel ? zu('spiel') : zu('start'); },
   kstart: () => { sag(' '); kameraStart(false); }, kdemo: () => { sag(' '); kameraStart(true); }, ohne: async () => { await S.kamera?.stopp(); S.kamAn = false; zu('spiel'); },
@@ -300,9 +305,18 @@ const TAT = {
   tspiel: b => { const t = turnierStand(S.netz.daten), m = t.spiele.find(x => x.id === b.dataset.id); if (t.belegt[m.id]) return hinweis('Dieses Spiel läuft schon an einer anderen Scheibe'); S.netz.setze({ [`belegt/${t.id}/${m.id}`]: { brett: speicher.optionen.brett, geraet: speicher.geraet, t: Date.now() } }); for (const id of [m.a, m.b]) if (!speicher.spieler.some(s => s.id === id)) { const { name, farbe: f } = t.spieler.find(s => s.id === id); speicher.spieler = [...speicher.spieler, { id, name, farbe: f }]; } starte({ ...t.cfg, spieler: [m.a, m.b].map(id => t.spieler.find(s => s.id === id)) }, { turnier: t.id, match: m.id }); zumSpiel(); },
   tfrei: b => S.netz.setze({ [`belegt/${S.netz.daten.turnier.id}/${b.dataset.id}`]: null }),
   oich: b => { S.oi = b.dataset.id; male(); }, oneu: () => raumWechsel(raumCode()), odabei: () => beitreten(), oraus: () => { S.netz.setze({ ['lobby/' + speicher.geraet]: null }).then(() => raumWechsel('HEIM')); },
+  hilfe: () => zeigHilfe(),
+  teilen: async () => { const url = MIT_SERVER ? OEFFENTLICH : location.origin + location.pathname; try { if (navigator.share) await navigator.share({ title: 'Dart-Zähler', text: 'Dart-Zähler: Handy vor die Scheibe stellen, er zählt mit. Einfach den Link öffnen:', url }); else { await navigator.clipboard.writeText(url); hinweis('Link kopiert'); } } catch (e) { if (e.name !== 'AbortError') hinweis(url, 9000); } },
   olink: async () => { const t = `Dart online: Raumcode ${speicher.optionen.raum}`; try { navigator.share ? await navigator.share({ text: t }) : (await navigator.clipboard.writeText(t), hinweis('Code kopiert')); } catch {} },
   ostart: () => { const l = praefix(S.netz.daten, 'lobby/'), c = spielCfg([]); c.spieler = l.map(([, s]) => ({ id: s.id, name: s.name, farbe: s.farbe })); const alt = S.netz.daten.onlinespiel, o = {}; if (alt) for (const k in S.netz.daten) if (k.startsWith(`w/${alt.id}/`)) o[k] = null; S.netz.setze({ ...o, onlinespiel: { id: neuId(12), start: Date.now(), cfg: zahlenVerteilen(c), besitzer: Object.fromEntries(l.map(([g, s]) => [s.id, g])) } }); },
 };
+const OEFFENTLICH = 'https://rene440.github.io/dart-zaehler/';
+/** Kurze Einführung: kommt beim ersten Öffnen von selbst, später über „So geht’s“ */
+function zeigHilfe() {
+  opt({ hilfe: true });
+  blatt.innerHTML = `<div class="kopf"><h1>So geht’s</h1></div><ol class="schritte"><li><b>Namen eintragen</b><span>Dann ein Spiel aussuchen und auf „Los geht’s“ tippen.</span></li><li><b>Handy hinstellen</b><span>Fest auf ein Stativ, schräg neben die Scheibe. Die ganze Scheibe muss im Bild sein, ohne Pfeile.</span></li><li><b>Kamera erlauben</b><span>Die Scheibe wird von allein gesucht.${MIT_SERVER ? '' : ' Das Bild bleibt auf dem Handy.'}</span></li><li><b>Werfen</b><span>Jeder Treffer erscheint von selbst. Nach dem Ziehen der Pfeile ist der Nächste dran.</span></li></ol><p class="matt klein">Stimmt ein Wurf nicht? Darauf tippen und im Foto zeigen, wo der Pfeil steckt.</p>${knopf('blattzu', 'Alles klar', 'haupt breit')}`;
+  if (!blatt.open) blatt.showModal();
+}
 function raumWechsel(code) { opt({ raum: code }); verbinde(); if (code !== 'HEIM') beitreten(); male(); }
 function beitreten() { const s = speicher.spieler.find(s => s.id === S.oi); if (s) S.netz.setze({ ['lobby/' + speicher.geraet]: { id: s.id, name: s.name, farbe: s.farbe } }); }
 document.addEventListener('click', e => { const b = e.target.closest('[data-tat]'); if (b && !b.disabled) TAT[b.dataset.tat]?.(b); });
@@ -315,4 +329,4 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 addEventListener('keydown', e => { if (S.seite === 'spiel' && !blatt.open && e.key === 'Backspace' && e.target === document.body) zurueck(); });
 setInterval(() => { if (S.spiel && S.netz?.verbunden) sende(); }, 60000);
 if (!MIT_SERVER) for (const b of document.querySelectorAll('#leiste [data-s=turnier], #leiste [data-s=online]')) b.remove();
-verbinde(); zu('start'); window.dart = S;
+verbinde(); zu('start'); window.dart = S; if (!speicher.optionen.hilfe && !speicher.spieler.length) zeigHilfe();
