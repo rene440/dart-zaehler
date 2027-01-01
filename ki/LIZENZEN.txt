@@ -1,0 +1,11 @@
+Pfeilerkennung: knurl-darts-0.5.0.onnx (unverändert)
+  Knurl-Projekt, https://github.com/Zaybrah/knurl/releases/tag/model-v0.5.0
+  Lizenz: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/
+  SHA-256: 153482f73060844b5c38f2a863914d75a46c7541d494e01179569c8dbec49327
+  Trainiert unter anderem mit dem DeepDarts-Datensatz (William McNally, 2021, doi 10.21227/05e7-xs69, CC BY 4.0),
+  mit DartScribe (Ercan Akyürek, CC BY-SA 4.0) und mit Fotos von Tessa Farrell, thekirbster, Andrew Feinberg, Acabashi,
+  Jakob Gottfried, Oroszandris, Mtaylor848, Marnanel, Phoropter99, Oldtreesman22, Marianne Casamance, calamity_sal und AnyaLogic.
+  Vollständige Angaben: MODEL_CARD.md und photos.csv unter der Adresse oben. Keiner der Genannten wirbt für diese App.
+
+Laufzeit: ort.wasm.bundle.min.mjs, ort-wasm-simd-threaded.wasm
+  ONNX Runtime Web 1.31.1, Copyright (c) Microsoft Corporation, MIT-Lizenz, https://github.com/microsoft/onnxruntime

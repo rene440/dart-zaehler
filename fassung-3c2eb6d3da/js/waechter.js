@@ -37,14 +37,18 @@ export class Waechter {
     const erst=this.puffer[0], P=this.puffer.map((p,k)=>{ if (!k) return p; const v=verschiebung(erst,p,this.B); let q=v&&Math.hypot(...v)>.1&&Math.hypot(...v)<14?versetze(p,[-v[0],-v[1]]):{ ...p, data:new Uint8ClampedArray(p.data) }; return angleichen(erst,q,this.B); }), n=P.length, o=new Uint8ClampedArray(erst.data.length);
     for (let i=0;i<o.length;i++) { let t=0; for (let k=0;k<n;k++) t+=P[k].data[i]; o[i]=t/n+.5; } return { w:erst.w, h:erst.h, data:o };
   }
-  /** Ein Kamerabild verarbeiten. t = Zeit in ms. Liefert Liste von Ereignissen. */
-  bild(b, t) {
-    if (!this.kal) return []; if (b.w!==this.kal.w||b.h!==this.kal.h) { this.kal=null; return [{ typ:'verloren' }]; }
+  /** Bewegung gegenüber dem letzten Bild messen (setzt this.unruhig), gibt das verkleinerte Bild zurück */
+  _regung(b) {
     let kl=this._klein(b), bewegt=this.vor?this._anteil(this.vor,kl,7):1;
     if (this.vor&&this.vorBild&&bewegt>.003) { const v=verschiebung(this.vorBild,b,this.B); if (v&&Math.hypot(...v)>.4&&Math.hypot(...v)<14) bewegt=Math.min(bewegt,this._anteil(this.vor,this._klein(b,v),7)); } // wackelndes Stativ ist keine Bewegung an der Scheibe
     this.vor=kl; this.vorBild=b; this.bewegt=bewegt;
     this.verlauf.push(bewegt); if (this.verlauf.length>25) this.verlauf.shift(); const grenze=this.verlauf.length<6?.004:Math.max(.004,Math.min(.012,[...this.verlauf].sort((x,y)=>x-y)[Math.floor(this.verlauf.length*.35)]*1.5+.002)); // Grundunruhe der Kamera berücksichtigen
-    this.unruhig=bewegt>grenze; if (this.unruhig) { this.puffer=[]; this.ruheSeit=t;
+    this.unruhig=bewegt>grenze; return kl;
+  }
+  /** Ein Kamerabild verarbeiten. t = Zeit in ms. Liefert Liste von Ereignissen. */
+  bild(b, t) {
+    if (!this.kal) return []; if (b.w!==this.kal.w||b.h!==this.kal.h) { this.kal=null; return [{ typ:'verloren' }]; }
+    const kl=this._regung(b); if (this.unruhig) { this.puffer=[]; this.ruheSeit=t;
       if (this.pfeile.length&&this.leer&&t-(this.nachgesehen||0)>240) { this.nachgesehen=t; const v=verschiebung(this.ref,b,this.B), la=v&&Math.hypot(...v)>.5&&Math.hypot(...v)<14?{ P:(x,y,z)=>{ const p=this.lage.P(x,y,z); return [p[0]+v[0],p[1]+v[1],p[2]]; } }:this.lage;
         this.wegZahl=this._gezogen(b,la)===1?(this.wegZahl||0)+1:0; if (this.wegZahl>=2) return this._schonLeer(this._leerPassend()); }
       return []; }
